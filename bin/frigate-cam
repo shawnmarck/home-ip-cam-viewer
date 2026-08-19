@@ -188,8 +188,6 @@ cmd_capture() {
   dest="$ARCHIVE_DIR/${cam}-${ts}.jpg"
   if command -v magick >/dev/null 2>&1; then
     magick "$latest" -resize '960>' "$dest" 2>/dev/null || cp -f "$latest" "$dest"
-  elif command -v convert >/dev/null 2>&1; then
-    convert "$latest" -resize '960>' "$dest" 2>/dev/null || cp -f "$latest" "$dest"
   else
     cp -f "$latest" "$dest"
   fi

@@ -85,7 +85,7 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 
 - Omarchy with `omarchy-shell` (Quickshell)
 - `python3`, `mpv`
-- Optional: ImageMagick (`magick` or `convert`), `libnotify`
+- Optional: ImageMagick (`magick`), `libnotify`
 
 ## Notes
 
