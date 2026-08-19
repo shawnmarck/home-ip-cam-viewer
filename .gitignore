@@ -1,0 +1,11 @@
+*.pyc
+__pycache__/
+.env
+*.local
+.DS_Store
+/dist/
+node_modules/
+.probe*
+*.jpg
+!preview.jpg
+PLAN.md

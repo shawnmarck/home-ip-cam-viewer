@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "id": "shawnmarck.frigate-cameras",
+  "name": "Frigate Cameras",
+  "version": "0.1.0",
+  "author": "Shawn Marck",
+  "description": "Frigate cameras: one icon in the bar, live view in a panel, optional pinned float",
+  "homepage": "https://github.com/shawnmarck/home-ip-cam-viewer",
+  "license": "MIT",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Frigate Cameras",
+    "description": "Watch Frigate cameras from the Omarchy bar",
+    "category": "Home",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "host": "192.168.1.1",
+      "port": 8971,
+      "rtspPort": 8554,
+      "alertCameras": "",
+      "alertLabels": "person,car,dog,cat,bicycle",
+      "notify": true,
+      "viewerCommand": "xdg-open {path}",
+      "panelWidth": 800,
+      "refreshMs": 1000,
+      "motionHoldMs": 45000,
+      "captureThrottleMs": 25000,
+      "archiveKeep": 60,
+      "pollMs": 2000,
+      "eventsUrl": "http://{host}:{port}/cameras/{camera}",
+      "defaultCamera": "front_door"
+    },
+    "schema": [
+      {
+        "key": "host",
+        "type": "string",
+        "label": "Frigate host",
+        "defaultValue": "192.168.1.1",
+        "description": "LAN address of the Frigate host (no scheme)."
+      },
+      {
+        "key": "port",
+        "type": "integer",
+        "label": "Frigate HTTP port",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 8971,
+        "description": "Frigate UI / API HTTP port (often 8971)."
+      },
+      {
+        "key": "rtspPort",
+        "type": "integer",
+        "label": "go2rtc RTSP port",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 8554,
+        "description": "Plain RTSP from go2rtc for live view (sub streams)."
+      },
+      {
+        "key": "alertCameras",
+        "type": "string",
+        "label": "Cameras that may interrupt you",
+        "defaultValue": "",
+        "description": "Camera ids, comma separated (e.g. front_door,driveway). Empty means all."
+      },
+      {
+        "key": "alertLabels",
+        "type": "string",
+        "label": "Object labels that alert",
+        "defaultValue": "person,car,dog,cat,bicycle",
+        "description": "Frigate event labels that light the icon and file archive frames."
+      },
+      {
+        "key": "notify",
+        "type": "boolean",
+        "label": "Raise a notification on alert",
+        "defaultValue": true,
+        "description": "Desktop notification with the snapshot when an alert is filed."
+      },
+      {
+        "key": "viewerCommand",
+        "type": "string",
+        "label": "Notification click command",
+        "defaultValue": "xdg-open {path}",
+        "description": "{path} is replaced with the archived JPEG."
+      },
+      {
+        "key": "panelWidth",
+        "type": "integer",
+        "label": "Panel width",
+        "min": 400,
+        "max": 1600,
+        "step": 20,
+        "defaultValue": 800,
+        "description": "In the shell spacing units."
+      },
+      {
+        "key": "motionHoldMs",
+        "type": "integer",
+        "label": "Keep the icon lit for",
+        "min": 1000,
+        "max": 300000,
+        "step": 1000,
+        "defaultValue": 45000,
+        "description": "Milliseconds after an alert before the icon dims."
+      },
+      {
+        "key": "refreshMs",
+        "type": "integer",
+        "label": "Snapshot interval",
+        "min": 250,
+        "max": 10000,
+        "step": 250,
+        "defaultValue": 1000,
+        "description": "Stills for the large view while the stream connects."
+      },
+      {
+        "key": "captureThrottleMs",
+        "type": "integer",
+        "label": "Leave a camera alone for",
+        "min": 0,
+        "max": 600000,
+        "step": 1000,
+        "defaultValue": 25000,
+        "description": "Milliseconds after filing a frame before the same camera files again."
+      },
+      {
+        "key": "archiveKeep",
+        "type": "integer",
+        "label": "Frames kept per camera",
+        "min": 1,
+        "max": 500,
+        "step": 10,
+        "defaultValue": 60
+      },
+      {
+        "key": "pollMs",
+        "type": "integer",
+        "label": "Event poll interval",
+        "min": 500,
+        "max": 30000,
+        "step": 500,
+        "defaultValue": 2000,
+        "description": "How often to poll Frigate /api/events while MQTT is unused."
+      },
+      {
+        "key": "defaultCamera",
+        "type": "string",
+        "label": "Default camera",
+        "defaultValue": "front_door",
+        "description": "Camera id selected when the panel first opens."
+      },
+      {
+        "key": "eventsUrl",
+        "type": "string",
+        "label": "Open in Frigate URL",
+        "defaultValue": "http://{host}:{port}/cameras/{camera}",
+        "description": "{host}, {port}, and {camera} are substituted."
+      }
+    ]
+  }
+}
