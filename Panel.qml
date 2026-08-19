@@ -125,34 +125,48 @@ Panel {
   readonly property string selectedStream: selectedId !== "" && streams[selectedId]
     ? streams[selectedId] : ""
 
+  property var streamQueue: []
+
   Process {
     id: streamProc
     property string cameraId: ""
-    property string pendingId: ""
     stdout: StdioCollector {
       onStreamFinished: {
         var url = text.trim()
         if (url.indexOf("rtsp://") === 0) root.setStream(streamProc.cameraId, url)
       }
     }
-    onExited: {
-      if (streamProc.pendingId !== "") {
-        var next = streamProc.pendingId
-        streamProc.pendingId = ""
-        root.resolveStream(next)
-      }
-    }
+    onExited: root.pumpStream()
   }
 
   function resolveStream(id) {
     if (id === "" || streams[id]) return
-    if (streamProc.running) {
-      streamProc.pendingId = id
+    for (var i = 0; i < streamQueue.length; i++)
+      if (streamQueue[i] === id) return
+    streamQueue = streamQueue.concat([id])
+    pumpStream()
+  }
+
+  function resolveAllStreams() {
+    for (var i = 0; i < cameras.length; i++)
+      resolveStream(cameras[i].id)
+  }
+
+  function pumpStream() {
+    if (streamProc.running) return
+    while (streamQueue.length > 0) {
+      var id = streamQueue[0]
+      streamQueue = streamQueue.slice(1)
+      if (id === "" || streams[id]) continue
+      streamProc.cameraId = id
+      streamProc.command = root.cmd(["stream", id])
+      streamProc.running = true
       return
     }
-    streamProc.cameraId = id
-    streamProc.command = root.cmd(["stream", id])
-    streamProc.running = true
+  }
+
+  function streamFor(id) {
+    return id !== "" && streams[id] ? streams[id] : ""
   }
 
   implicitWidth: button.implicitWidth + (hasAlert ? label.implicitWidth + Style.space(6) : 0)
@@ -275,7 +289,8 @@ Panel {
   Timer {
     id: thumbTimer
     property int cursor: 0
-    interval: 1500
+    interval: 2500
+    // Poster stills only until each thumb stream is up; skip once live.
     running: root.opened && root.cameras.length > 1
     repeat: true
     triggeredOnStart: true
@@ -283,7 +298,8 @@ Panel {
       if (root.cameras.length === 0) return
       cursor = (cursor + 1) % root.cameras.length
       var id = root.cameras[cursor].id
-      if (id !== root.selectedId) root.grab(thumbShot, id)
+      if (root.streamFor(id) !== "") return
+      root.grab(thumbShot, id)
     }
   }
 
@@ -292,7 +308,7 @@ Panel {
       thumbTimer.cursor = 0
       if (!listProc.running) listProc.running = true
       root.grab(mainShot, root.selectedId)
-      root.resolveStream(root.selectedId)
+      root.resolveAllStreams()
       root.refreshEvents()
     } else {
       root.reviewPath = ""
@@ -754,6 +770,22 @@ Panel {
               anchors.fill: parent
               anchors.margins: parent.border.width
               source: root.frameFor(modelData.id)
+              visible: thumbPlayer.playbackState !== MediaPlayer.PlayingState
+            }
+
+            VideoOutput {
+              id: thumbVideo
+              anchors.fill: parent
+              anchors.margins: parent.border.width
+              fillMode: VideoOutput.PreserveAspectCrop
+              visible: thumbPlayer.playbackState === MediaPlayer.PlayingState
+            }
+
+            MediaPlayer {
+              id: thumbPlayer
+              videoOutput: thumbVideo
+              source: root.opened ? root.streamFor(modelData.id) : ""
+              onSourceChanged: if (source != "") play()
             }
 
             Text {

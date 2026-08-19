@@ -84,7 +84,7 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 
 ## Notes
 
-- Live view prefers go2rtc **sub** streams (`<camera>_sub`) and falls back to the main name (~5 fps on a typical Frigate detect/sub restream). Thumbnails stay stills.
+- Live view prefers go2rtc **sub** streams (`<camera>_sub`) and falls back to the main name (~5 fps on a typical Frigate detect/sub restream). While the panel is open, thumbnails use the same substreams (JPEG stills only until each stream connects). Closing the panel stops every decoder.
 - Bar icon: white while Frigate answers a 5-minute `/api/version` ping; grey if not. Alerts still highlight the icon.
 - MQTT is not required — `watch` polls Frigate `/api/events` (no event thumbnails) and reconnects on failure.
 - Snapshot stills use unique files so the panel can refresh without Qt cache freeze.
