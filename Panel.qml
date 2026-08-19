@@ -196,6 +196,33 @@ Panel {
     }
   }
 
+  Process {
+    id: pingProc
+    command: root.cmd(["ping"])
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var data = JSON.parse(text)
+          root.reachable = data.ok === true
+        } catch (e) {
+          root.reachable = false
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) root.reachable = false
+    }
+  }
+
+  // Cheap reachability only — /api/version, every 5 minutes.
+  Timer {
+    interval: 300000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: if (!pingProc.running) pingProc.running = true
+  }
+
   Timer {
     interval: 600000
     running: true
@@ -499,11 +526,13 @@ Panel {
     anchors.bottom: parent.bottom
     bar: root.bar
     text: root.iconCamera
-    active: root.motionId !== ""
-    dimmed: root.motionId === "" || !root.reachable
+    // White when Frigate answers; grey when it does not. Alert still uses
+    // `active` so motion can light the icon without looking "offline".
+    active: root.reachable && root.motionId !== ""
+    dimmed: !root.reachable
     tooltipText: !root.reachable
       ? "Frigate unreachable"
-      : (root.motionCamera ? "Alert at " + root.motionCamera.name : "Cameras")
+      : (root.motionCamera ? "Alert at " + root.motionCamera.name : "Cameras connected")
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) {

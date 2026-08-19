@@ -121,6 +121,7 @@ viewer_command() {
   fi
 }
 
+cmd_ping() { http ping; }
 cmd_list() { http list; }
 
 cmd_snapshot() {
@@ -309,6 +310,7 @@ cmd=${1:-}
 shift || true
 
 case "$cmd" in
+  ping)        cmd_ping ;;
   list)        cmd_list ;;
   snapshot)    cmd_snapshot "$@" ;;
   capture)     cmd_capture "$@" ;;

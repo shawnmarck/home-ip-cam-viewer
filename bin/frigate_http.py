@@ -100,6 +100,15 @@ def check_cam(cam: str) -> str:
     return cam
 
 
+def cmd_ping() -> None:
+    code, body = request(base() + "/api/version", timeout=5)
+    if code != 200:
+        fail(f"unreachable ({code})")
+    text = body.decode("utf-8", errors="replace").strip()
+    json.dump({"ok": True, "version": text[:80]}, sys.stdout)
+    sys.stdout.write("\n")
+
+
 def cmd_list() -> None:
     pref = env("FRIGATE_DEFAULT_CAMERA", "front_door")
     code, body = request(base() + "/api/stats", timeout=15)
@@ -217,7 +226,9 @@ def cmd_watch_poll() -> None:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "list":
+    if cmd == "ping":
+        cmd_ping()
+    elif cmd == "list":
         cmd_list()
     elif cmd == "snapshot":
         cmd_snapshot()
