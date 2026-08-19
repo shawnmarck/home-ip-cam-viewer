@@ -62,7 +62,22 @@ Panel {
   property string reviewPath: ""
   property var lastCapture: ({})
   property string motionId: ""
-  property string pinnedId: ""
+  property string popoutId: ""
+  property bool panelPinned: false
+
+  function close() {
+    if (root.panelPinned) return
+    root.controller.hide()
+  }
+
+  function toggle() {
+    if (root.opened) {
+      root.panelPinned = false
+      root.controller.hide()
+    } else {
+      root.controller.show()
+    }
+  }
 
   readonly property var alertCameras: {
     var raw = setting("alertCameras", "")
@@ -448,46 +463,54 @@ Panel {
     return c ? c.name : String(id)
   }
 
-  // ------------------------------------------------------------------ pin
+  // ------------------------------------------------------------------ popout / pin
 
   Process {
-    id: pinProc
+    id: popoutProc
     stdout: StdioCollector {
       onStreamFinished: {
         try {
           var data = JSON.parse(text)
-          if (data.ok && data.pinned) root.pinnedId = data.camera || root.selectedId
-          else if (data.ok && !data.pinned) root.pinnedId = ""
+          var open = data.popout === true || data.pinned === true
+          if (data.ok && open) root.popoutId = data.camera || root.selectedId
+          else if (data.ok && !open) root.popoutId = ""
         } catch (e) {}
       }
     }
   }
 
   Timer {
-    id: pinStatusTimer
-    interval: 4000
-    running: true
+    id: popoutStatusTimer
+    interval: 700
+    running: root.popoutId !== ""
     repeat: true
-    triggeredOnStart: true
     onTriggered: {
-      if (pinProc.running) return
-      pinProc.command = root.cmd(["pin-status"])
-      pinProc.running = true
+      if (popoutProc.running) return
+      popoutProc.command = root.cmd(["popout-status"])
+      popoutProc.running = true
     }
   }
 
-  function pinSelected() {
+  function popoutSelected() {
     var id = root.reviewing ? root.reviewCamera : root.selectedId
-    if (id === "" || pinProc.running) return
-    pinProc.command = root.cmd(["pin", id])
-    pinProc.running = true
+    if (id === "" || popoutProc.running) return
+    root.popoutId = id
+    var url = root.streamFor(id)
+    var args = ["popout", id]
+    if (url !== "") args.push(url)
+    popoutProc.command = root.cmd(args)
+    popoutProc.running = true
   }
 
-  function unpin() {
-    if (pinProc.running) return
-    pinProc.command = root.cmd(["unpin"])
-    pinProc.running = true
-    root.pinnedId = ""
+  function popoutClose() {
+    if (popoutProc.running) return
+    root.popoutId = ""
+    popoutProc.command = root.cmd(["popout-close"])
+    popoutProc.running = true
+  }
+
+  function togglePanelPin() {
+    root.panelPinned = !root.panelPinned
   }
 
   IpcHandler {
@@ -589,7 +612,7 @@ Panel {
     bar: root.bar
     owner: root
     open: root.opened
-    triggerMode: "click"
+    triggerMode: root.panelPinned ? "hover" : "click"
     contentWidth: popup.fittedContentWidth(Style.space(root.panelWidth))
     contentHeight: popup.fittedContentHeight(content.implicitHeight)
 
@@ -598,14 +621,43 @@ Panel {
       anchors.fill: parent
       spacing: Style.space(8)
 
-      PanelSectionHeader {
+      Row {
         width: parent.width
-        text: root.reviewing
-          ? (root.nameOf(root.reviewCamera).toUpperCase() + "  \u00b7  "
-             + root.agoLongOf(root.reviewTs))
-          : (root.selected ? root.selected.name.toUpperCase() : "CAMERAS")
-        foreground: root.foreground
-        fontFamily: root.fontFamily
+        spacing: Style.space(8)
+
+        PanelSectionHeader {
+          width: parent.width - panelPinChip.width - parent.spacing
+          text: root.reviewing
+            ? (root.nameOf(root.reviewCamera).toUpperCase() + "  \u00b7  "
+               + root.agoLongOf(root.reviewTs))
+            : (root.selected ? root.selected.name.toUpperCase() : "CAMERAS")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+        }
+
+        Rectangle {
+          id: panelPinChip
+          anchors.verticalCenter: parent.verticalCenter
+          width: panelPinLabel.implicitWidth + Style.space(12)
+          height: panelPinLabel.implicitHeight + Style.space(6)
+          radius: height / 2
+          color: root.panelPinned ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.6)
+
+          Text {
+            id: panelPinLabel
+            anchors.centerIn: parent
+            text: root.panelPinned ? "Unpin" : "Pin"
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            color: root.foreground
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.togglePanelPin()
+          }
+        }
       }
 
       Rectangle {
@@ -657,7 +709,7 @@ Panel {
           cursorShape: Qt.PointingHandCursor
           onClicked: function(mouse) {
             if (mouse.button === Qt.RightButton) {
-              root.pinSelected()
+              root.popoutSelected()
               return
             }
             root.openFrigate(root.reviewing ? root.reviewCamera : root.selectedId)
@@ -716,16 +768,16 @@ Panel {
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           anchors.margins: Style.space(6)
-          width: pinLabel.implicitWidth + Style.space(12)
-          height: pinLabel.implicitHeight + Style.space(6)
+          width: popoutLabel.implicitWidth + Style.space(12)
+          height: popoutLabel.implicitHeight + Style.space(6)
           radius: height / 2
           color: Qt.rgba(0, 0, 0, 0.6)
 
           Text {
-            id: pinLabel
+            id: popoutLabel
             anchors.centerIn: parent
-            text: root.pinnedId !== "" && root.pinnedId === (root.reviewing ? root.reviewCamera : root.selectedId)
-              ? "Unpin" : "Pin"
+            text: root.popoutId !== "" && root.popoutId === (root.reviewing ? root.reviewCamera : root.selectedId)
+              ? "Close popout" : "Popout"
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             color: root.foreground
@@ -736,8 +788,8 @@ Panel {
             cursorShape: Qt.PointingHandCursor
             onClicked: {
               var id = root.reviewing ? root.reviewCamera : root.selectedId
-              if (root.pinnedId !== "" && root.pinnedId === id) root.unpin()
-              else root.pinSelected()
+              if (root.popoutId !== "" && root.popoutId === id) root.popoutClose()
+              else root.popoutSelected()
             }
           }
         }

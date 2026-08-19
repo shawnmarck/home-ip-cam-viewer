@@ -1,11 +1,19 @@
-# windowrule for pinned Frigate float (mpv)
-# Add under ~/.config/hypr/ (e.g. looknfeel.lua via hl.window or a hyprlang include).
-#
-# Hyprland 0.54+ / Omarchy Lua example:
-#   o.window("^frigate-cam-pin:", { float = true, pin = true, opacity = 0.95 })
-#
-# Classic hyprlang:
-#   windowrulev2 = float, title:^(frigate-cam-pin:.*)$
-#   windowrulev2 = pin, title:^(frigate-cam-pin:.*)$
-#   windowrulev2 = size 480 270, title:^(frigate-cam-pin:.*)$
-#   windowrulev2 = move 100%-504 100%-318, title:^(frigate-cam-pin:.*)$
+# Hyprland rules for the camera **popout** (mpv float)
+
+The bar panel **Pin** control is in-widget (keeps the Omarchy dropdown open).
+These rules are only for the detached mpv popout window.
+
+Omarchy Lua (`~/.config/hypr/looknfeel.lua`):
+
+```lua
+o.window("^frigate-cam-popout:", { float = true, pin = true })
+```
+
+Classic hyprlang:
+
+```
+windowrule = float, title:^(frigate-cam-popout:.*)$
+windowrule = pin, title:^(frigate-cam-popout:.*)$
+windowrule = size 480 270, title:^(frigate-cam-popout:.*)$
+windowrule = move 100%-504 100%-318, title:^(frigate-cam-popout:.*)$
+```

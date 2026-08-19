@@ -7,7 +7,8 @@ Omarchy bar widget for [Frigate](https://frigate.video/) cameras — inspired by
 
 One quiet camera icon in the bar. Click for an Omarchy-styled panel (large live
 view + thumbnails + recent alert stills). Idle stays cheap (event poll only).
-Live decode runs only while the panel is open, or while a **pinned** float is up.
+Live decode runs only while the panel is open, or while a **popout** float is up.
+**Pin** keeps the dropdown itself open until you unpin it.
 
 **Plugin id:** `shawnmarck.frigate-cameras`
 
@@ -50,11 +51,14 @@ Pinned float Hyprland rules: see [`hyprland-pin.rules.md`](hyprland-pin.rules.md
 
 | Action | Result |
 |--------|--------|
-| Click bar icon | Toggle panel |
+| Click bar icon | Toggle panel (also clears Pin) |
+| **Pin** (header) | Keep the whole dropdown open; clicks outside will not dismiss it |
+| **Unpin** (header) | Allow outside-click to close the dropdown again |
+| **Popout** | Detach this camera to a floating muted mpv window |
+| **Close popout** | Kill that float (also resets if you close mpv yourself) |
+| Right-click large view | Popout |
 | Middle-click icon | Open camera in Frigate (browser) |
 | Click large view | Open that camera in Frigate |
-| Right-click large view / **Pin** chip | Floating muted live window (`mpv`) |
-| **Unpin** | Close the float |
 | Alert | Icon lights + camera name; optional notify + archive still |
 
 Test the icon without waiting for a detection:
@@ -70,9 +74,9 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 ./bin/frigate-cam --host 192.168.1.1 list
 ./bin/frigate-cam --host 192.168.1.1 snapshot front_door
 ./bin/frigate-cam --host 192.168.1.1 stream front_door
-./bin/frigate-cam --host 192.168.1.1 pin front_door
-./bin/frigate-cam pin-status
-./bin/frigate-cam unpin
+./bin/frigate-cam --host 192.168.1.1 popout front_door
+./bin/frigate-cam popout-status
+./bin/frigate-cam popout-close
 ./bin/frigate-cam --host 192.168.1.1 watch
 ```
 

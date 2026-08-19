@@ -7,9 +7,9 @@
 #   frigate-cam events [n]
 #   frigate-cam stream <camera>
 #   frigate-cam live <camera>
-#   frigate-cam pin <camera>
-#   frigate-cam unpin
-#   frigate-cam pin-status
+#   frigate-cam popout <camera> [rtsp-url]
+#   frigate-cam popout-close
+#   frigate-cam popout-status
 #   frigate-cam watch
 #
 # Options before the command:
@@ -235,34 +235,36 @@ kill_pidfile() {
   rm -f "$PIN_PID_FILE" "$PIN_CAM_FILE"
 }
 
-cmd_unpin() {
-  kill_pidfile
-  python3 -c 'import json; print(json.dumps({"ok":True,"pinned":False}))'
-}
-
-cmd_pin_status() {
+cmd_popout_status() {
   local pid cam=""
   if [[ -f $PIN_PID_FILE ]]; then
     pid=$(cat "$PIN_PID_FILE" 2>/dev/null || true)
     [[ -f $PIN_CAM_FILE ]] && cam=$(cat "$PIN_CAM_FILE" 2>/dev/null || true)
     if [[ -n ${pid:-} && $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      python3 -c 'import json,sys; print(json.dumps({"ok":True,"pinned":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
+      python3 -c 'import json,sys; print(json.dumps({"ok":True,"popout":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
       return 0
     fi
     rm -f "$PIN_PID_FILE" "$PIN_CAM_FILE"
   fi
-  python3 -c 'import json; print(json.dumps({"ok":True,"pinned":False}))'
+  python3 -c 'import json; print(json.dumps({"ok":True,"popout":False}))'
 }
 
-cmd_pin() {
+cmd_popout_close() {
+  kill_pidfile
+  python3 -c 'import json; print(json.dumps({"ok":True,"popout":False}))'
+}
+
+cmd_popout() {
   local cam=${1:-}
+  local url=${2:-}
   [[ -n $cam ]] || json_fail "camera required"
   command -v mpv >/dev/null || json_fail "mpv not installed"
   kill_pidfile
-  local url
-  url=$(http stream "$cam") || exit 1
+  if [[ -z $url || $url != rtsp://* ]]; then
+    url=$(http stream "$cam") || exit 1
+  fi
   nohup mpv \
-    --title="frigate-cam-pin:${cam}" \
+    --title="frigate-cam-popout:${cam}" \
     --force-window=yes \
     --ontop \
     --geometry=480x270-24-48 \
@@ -270,16 +272,13 @@ cmd_pin() {
     --no-audio \
     --loop-file=inf \
     --rtsp-transport=tcp \
+    --profile=low-latency \
     "$url" \
     >/dev/null 2>&1 &
   local pid=$!
-  sleep 0.15
-  if ! kill -0 "$pid" 2>/dev/null; then
-    json_fail "mpv exited immediately"
-  fi
   printf '%s\n' "$pid" >"$PIN_PID_FILE"
   printf '%s\n' "$cam" >"$PIN_CAM_FILE"
-  python3 -c 'import json,sys; print(json.dumps({"ok":True,"pinned":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
+  python3 -c 'import json,sys; print(json.dumps({"ok":True,"popout":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
 }
 
 cmd_watch() {
@@ -317,9 +316,9 @@ case "$cmd" in
   events)      cmd_events "$@" ;;
   stream)      cmd_stream "$@" ;;
   live)        cmd_live "$@" ;;
-  pin)         cmd_pin "$@" ;;
-  unpin)       cmd_unpin ;;
-  pin-status)  cmd_pin_status ;;
+  pin|popout)              cmd_popout "$@" ;;
+  unpin|popout-close)      cmd_popout_close ;;
+  pin-status|popout-status) cmd_popout_status ;;
   watch)       cmd_watch ;;
   ""|-h|--help|help)
     sed -n '2,24p' "$0"
