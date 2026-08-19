@@ -111,6 +111,10 @@ pretty_name() {
   printf '%s' "${out^}"
 }
 
+require_cam() {
+  [[ ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || json_fail "invalid camera id"
+}
+
 # Notification click runs through omarchy-exec. Only allowlisted image
 # viewers may appear in that string; anything else falls back to xdg-open.
 viewer_command() {
@@ -147,6 +151,7 @@ cmd_list() { http list; }
 cmd_snapshot() {
   local cam=${1:-}
   [[ -n $cam ]] || json_fail "camera required"
+  require_cam "$cam"
   http snapshot "$cam"
 }
 
@@ -154,6 +159,10 @@ cmd_capture() {
   local cam=${1:-}
   local display=${2:-}
   [[ -n $cam ]] || json_fail "camera required"
+  require_cam "$cam"
+  if [[ -z $display || ! $display =~ ^[A-Za-z0-9][A-Za-z0-9\ _-]{0,63}$ ]]; then
+    display=$(pretty_name "$cam")
+  fi
 
   local lock="$CACHE_DIR/capture-${cam}.lock"
   exec 9>"$lock"
@@ -174,7 +183,6 @@ cmd_capture() {
 
   local latest
   latest=$(http snapshot "$cam") || exit 1
-  [[ -z $display ]] && display=$(pretty_name "$cam")
   local ts dest
   ts=$(date +%s)
   dest="$ARCHIVE_DIR/${cam}-${ts}.jpg"
@@ -233,12 +241,14 @@ PY
 cmd_stream() {
   local cam=${1:-}
   [[ -n $cam ]] || json_fail "camera required"
+  require_cam "$cam"
   http stream "$cam"
 }
 
 cmd_live() {
   local cam=${1:-}
   [[ -n $cam ]] || json_fail "camera required"
+  require_cam "$cam"
   command -v mpv >/dev/null || json_fail "mpv not installed"
   exec mpv --title="frigate-cam:${cam}" --mute=yes --no-audio --rtsp-transport=tcp "$(http stream "$cam")"
 }
@@ -278,6 +288,7 @@ cmd_popout() {
   local cam=${1:-}
   local url=${2:-}
   [[ -n $cam ]] || json_fail "camera required"
+  require_cam "$cam"
   command -v mpv >/dev/null || json_fail "mpv not installed"
   kill_pidfile
   if [[ -z $url || $url != rtsp://* ]]; then
