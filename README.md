@@ -7,8 +7,7 @@ Omarchy bar widget for [Frigate](https://frigate.video/) cameras — inspired by
 
 One quiet camera icon in the bar. Click for an Omarchy-styled panel (large live
 view + thumbnails + recent alert stills). Idle stays cheap (event poll only).
-Live decode runs only while the panel is open, or while a **pinned** float is up
-(package-wait mode).
+Live decode runs only while the panel is open, or while a **pinned** float is up.
 
 **Plugin id:** `shawnmarck.frigate-cameras`
 
@@ -30,17 +29,19 @@ omarchy restart shell
 Then set your Frigate host in the bar settings panel (or `~/.config/omarchy/shell.json`):
 
 ```json
-{ "id": "shawnmarck.frigate-cameras", "host": "192.168.1.1", "port": 8971 }
+{ "id": "shawnmarck.frigate-cameras", "host": "192.168.1.1", "port": 8971, "scheme": "http" }
 ```
 
-Defaults assume Frigate HTTP on port **8971** and go2rtc RTSP on **8554**. Override
-`host`, `port`, and `rtspPort` for your LAN.
+Defaults assume Frigate on port **8971** (`scheme` `http` or `https`) and go2rtc RTSP on **8554**.
 
-Optional auth token (if Frigate requires it):
+### Auth
+
+Frigate's `:8971` UI often uses a **session JWT**, not a long-lived API key. If you put a browser token in `~/.config/frigate-cam/token`, it will expire (often ~24h) and is **not** auto-refreshed. Prefer an unauthenticated LAN API if your NVR allows it. Token files must be mode `600`; the helper refuses group/world-readable tokens. The token is never passed on a process command line.
 
 ```bash
 mkdir -p ~/.config/frigate-cam
 (umask 077; printf '%s\n' "YOUR_TOKEN" > ~/.config/frigate-cam/token)
+chmod 600 ~/.config/frigate-cam/token
 ```
 
 Pinned float Hyprland rules: see [`hyprland-pin.rules.md`](hyprland-pin.rules.md).
@@ -70,6 +71,7 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 ./bin/frigate-cam --host 192.168.1.1 snapshot front_door
 ./bin/frigate-cam --host 192.168.1.1 stream front_door
 ./bin/frigate-cam --host 192.168.1.1 pin front_door
+./bin/frigate-cam pin-status
 ./bin/frigate-cam unpin
 ./bin/frigate-cam --host 192.168.1.1 watch
 ```
@@ -77,13 +79,14 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 ## Requirements
 
 - Omarchy with `omarchy-shell` (Quickshell)
-- `curl`, `python3`, `mpv`
-- Optional: ImageMagick (`convert`) for smaller archive frames, `libnotify`
+- `python3`, `mpv`
+- Optional: ImageMagick (`magick` or `convert`), `libnotify`
 
 ## Notes
 
-- Live view uses go2rtc **sub** streams (`<camera>_sub`) when available.
-- MQTT is not required — `watch` polls Frigate `/api/events`.
+- Live view prefers go2rtc **sub** streams (`<camera>_sub`) and falls back to the main name.
+- MQTT is not required — `watch` polls Frigate `/api/events` (no event thumbnails) and reconnects on failure.
+- Snapshot stills use unique files so the panel can refresh without Qt cache freeze.
 - Do not commit Frigate tokens or LAN credentials; keep them in `~/.config/frigate-cam/`.
 
 ## License

@@ -10,9 +10,10 @@ rsync -a --delete \
   --exclude 'PLAN.md' \
   --exclude '.probe*' \
   --exclude '*.jpg' \
+  --include 'preview.jpg' \
   --exclude 'install.sh' \
   "$ROOT/" "$DST/"
-chmod 755 "$DST/bin/frigate-cam"
+chmod 755 "$DST/bin/frigate-cam" "$DST/bin/frigate_http.py"
 omarchy plugin validate "$DST"
 echo "Installed to $DST"
 echo "Enable with: omarchy plugin enable shawnmarck.frigate-cameras"

@@ -5,29 +5,29 @@
 #   frigate-cam snapshot <camera>
 #   frigate-cam capture <camera> [display-name]
 #   frigate-cam events [n]
-#   frigate-cam stream <camera>     # prints plain RTSP URL (go2rtc, no cam creds)
-#   frigate-cam live <camera>       # open in mpv
-#   frigate-cam pin <camera>        # floating muted mpv (one at a time)
+#   frigate-cam stream <camera>
+#   frigate-cam live <camera>
+#   frigate-cam pin <camera>
 #   frigate-cam unpin
-#   frigate-cam watch               # NDJSON alerts (polls Frigate events API)
+#   frigate-cam pin-status
+#   frigate-cam watch
 #
 # Options before the command:
-#   --host <host>              Frigate host (default 192.168.1.1)
-#   --port <port>              Frigate HTTP port (default 8971)
-#   --go2rtc-port <port>       go2rtc HTTP / RTSP port (default 1984 / 8554)
-#   --rtsp-port <port>         go2rtc RTSP listen port (default 8554)
-#   --archive-keep <n>
-#   --viewer <command>         notify click command; {path} = frame
-#   --labels <a,b,c>           event labels that light the icon (default person,car,dog,cat,bicycle)
-#   --poll-ms <n>              watch poll interval (default 2000)
+#   --host --port --scheme --go2rtc-port --rtsp-port
+#   --archive-keep --viewer --labels --poll-ms --token-file
+#   --no-notify
 #
-# Optional auth: FRIGATE_TOKEN env, or first line of
-#   ~/.config/frigate-cam/token  (override with FRIGATE_TOKEN_FILE / --token-file)
+# Token is read by bin/frigate_http.py from FRIGATE_TOKEN or the token file.
+# It is never passed on a command line.
 
 set -uo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HTTP_PY="$HERE/frigate_http.py"
+
 HOST="${FRIGATE_HOST:-192.168.1.1}"
 PORT="${FRIGATE_PORT:-8971}"
+SCHEME="${FRIGATE_SCHEME:-http}"
 GO2RTC_PORT="${FRIGATE_GO2RTC_PORT:-1984}"
 RTSP_PORT="${FRIGATE_RTSP_PORT:-8554}"
 ARCHIVE_KEEP="${FRIGATE_ARCHIVE_KEEP:-60}"
@@ -36,76 +36,79 @@ VIEWER="${FRIGATE_VIEWER-$VIEWER_DEFAULT}"
 LABELS="${FRIGATE_ALERT_LABELS:-person,car,dog,cat,bicycle}"
 POLL_MS="${FRIGATE_POLL_MS:-2000}"
 TOKEN_FILE="${FRIGATE_TOKEN_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/frigate-cam/token}"
+DO_NOTIFY=1
+TLS_INSECURE="${FRIGATE_TLS_INSECURE:-0}"
+DEFAULT_CAMERA="${FRIGATE_DEFAULT_CAMERA:-front_door}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --host)         HOST="${2:-}"; shift 2 ;;
-    --port)         PORT="${2:-}"; shift 2 ;;
-    --go2rtc-port)  GO2RTC_PORT="${2:-}"; shift 2 ;;
-    --rtsp-port)    RTSP_PORT="${2:-}"; shift 2 ;;
-    --archive-keep) ARCHIVE_KEEP="${2:-}"; shift 2 ;;
-    --viewer)       VIEWER="${2:-}"; shift 2 ;;
-    --labels)       LABELS="${2:-}"; shift 2 ;;
-    --poll-ms)      POLL_MS="${2:-}"; shift 2 ;;
-    --token-file)   TOKEN_FILE="${2:-}"; shift 2 ;;
+    --host)          HOST="${2:-}"; shift 2 ;;
+    --port)          PORT="${2:-}"; shift 2 ;;
+    --scheme)        SCHEME="${2:-}"; shift 2 ;;
+    --go2rtc-port)   GO2RTC_PORT="${2:-}"; shift 2 ;;
+    --rtsp-port)     RTSP_PORT="${2:-}"; shift 2 ;;
+    --archive-keep)  ARCHIVE_KEEP="${2:-}"; shift 2 ;;
+    --viewer)        VIEWER="${2:-}"; shift 2 ;;
+    --labels)        LABELS="${2:-}"; shift 2 ;;
+    --poll-ms)       POLL_MS="${2:-}"; shift 2 ;;
+    --token-file)    TOKEN_FILE="${2:-}"; shift 2 ;;
+    --no-notify)     DO_NOTIFY=0; shift ;;
+    --tls-insecure)  TLS_INSECURE=1; shift ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
 
-BASE="http://${HOST}:${PORT}"
-GO2RTC="http://${HOST}:${GO2RTC_PORT}"
-TIMEOUT=8
-SNAPSHOT_TIMEOUT=20
-CACHE_DIR="${XDG_RUNTIME_DIR:-/tmp}/frigate-cam"
+int_or() {
+  local v=$1 d=$2
+  [[ $v =~ ^[0-9]+$ ]] && printf '%s' "$v" || printf '%s' "$d"
+}
+
+PORT=$(int_or "$PORT" 8971)
+GO2RTC_PORT=$(int_or "$GO2RTC_PORT" 1984)
+RTSP_PORT=$(int_or "$RTSP_PORT" 8554)
+ARCHIVE_KEEP=$(int_or "$ARCHIVE_KEEP" 60)
+POLL_MS=$(int_or "$POLL_MS" 2000)
+[[ $SCHEME == https || $SCHEME == http ]] || SCHEME=http
+
+if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+  printf '{"ok":false,"error":"XDG_RUNTIME_DIR unset"}\n'
+  exit 1
+fi
+CACHE_DIR="${XDG_RUNTIME_DIR}/frigate-cam"
 ARCHIVE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/frigate-cam/events"
-PIN_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/frigate-cam/pin.pid"
-PIN_CAM_FILE="${XDG_RUNTIME_DIR:-/tmp}/frigate-cam/pin.camera"
+PIN_PID_FILE="$CACHE_DIR/pin.pid"
+PIN_CAM_FILE="$CACHE_DIR/pin.camera"
 ARCHIVE_DEBOUNCE=15
 NOTIFY_TIMEOUT=8000
 
-mkdir -p "$CACHE_DIR" "$ARCHIVE_DIR"
+mkdir -p -m 700 "$CACHE_DIR" "$ARCHIVE_DIR"
 
-fail() {
-  printf '{"ok":false,"error":"%s"}\n' "$1"
+json_fail() {
+  python3 -c 'import json,sys; print(json.dumps({"ok":False,"error":sys.argv[1]}))' "$1"
   exit 1
 }
 
-token() {
-  if [[ -n "${FRIGATE_TOKEN:-}" ]]; then
-    printf '%s' "$FRIGATE_TOKEN"
-    return
-  fi
-  if [[ -f $TOKEN_FILE ]]; then
-    # shellcheck disable=SC2162
-    while read -r line || [[ -n $line ]]; do
-      line="${line#"${line%%[![:space:]]*}"}"
-      line="${line%"${line##*[![:space:]]}"}"
-      [[ -z $line || $line == \#* ]] && continue
-      printf '%s' "$line"
-      return
-    done <"$TOKEN_FILE"
-  fi
-  return 0
+export FRIGATE_HOST="$HOST"
+export FRIGATE_PORT="$PORT"
+export FRIGATE_SCHEME="$SCHEME"
+export FRIGATE_GO2RTC_PORT="$GO2RTC_PORT"
+export FRIGATE_RTSP_PORT="$RTSP_PORT"
+export FRIGATE_TOKEN_FILE="$TOKEN_FILE"
+export FRIGATE_TLS_INSECURE="$TLS_INSECURE"
+export FRIGATE_CACHE_DIR="$CACHE_DIR"
+export FRIGATE_ALERT_LABELS="$LABELS"
+export FRIGATE_DEFAULT_CAMERA="$DEFAULT_CAMERA"
+# FRIGATE_TOKEN stays in the environment if the user exported it (owner-readable /proc/environ).
+
+http() {
+  python3 "$HTTP_PY" "$@"
 }
 
-auth_args() {
-  local t
-  t=$(token) || true
-  if [[ -n ${t:-} ]]; then
-    printf -- '-H\0Authorization: Bearer %s\0' "$t"
-  fi
-}
-
-# curl with optional bearer token. Extra args after URL.
-http_get() {
-  local url=$1
-  shift
-  local -a args=(-sS --connect-timeout "$TIMEOUT" --max-time "$TIMEOUT")
-  local t
-  t=$(token) || true
-  [[ -n ${t:-} ]] && args+=(-H "Authorization: Bearer $t")
-  curl "${args[@]}" "$@" "$url"
+pretty_name() {
+  local id=$1
+  local out=${id//_/ }
+  printf '%s' "${out^}"
 }
 
 viewer_command() {
@@ -118,80 +121,25 @@ viewer_command() {
   fi
 }
 
-pretty_name() {
-  # front_door -> Front door
-  local id=$1
-  local out=${id//_/ }
-  printf '%s' "${out^}"
-}
-
-stream_name() {
-  # Prefer sub stream for bar/panel bandwidth.
-  printf '%s_sub' "$1"
-}
-
-rtsp_url() {
-  printf 'rtsp://%s:%s/%s' "$HOST" "$RTSP_PORT" "$(stream_name "$1")"
-}
-
-cmd_list() {
-  local body
-  if ! body=$(http_get "$BASE/api/config" --max-time 15); then
-    fail "unreachable"
-  fi
-  HOST="$HOST" PORT="$PORT" python3 - "$body" <<'PY'
-import json, os, sys
-try:
-    cfg = json.loads(sys.argv[1])
-except Exception as e:
-    print(json.dumps({"ok": False, "error": f"bad config: {e}"}))
-    sys.exit(1)
-cams = cfg.get("cameras") or {}
-out = []
-for name, cam in cams.items():
-    enabled = True
-    if isinstance(cam, dict) and cam.get("enabled") is False:
-        enabled = False
-    out.append({
-        "id": name,
-        "name": name.replace("_", " ").title(),
-        "connected": enabled,
-    })
-# Prefer front_door first when present
-pref = "front_door"
-out.sort(key=lambda c: (0 if c["id"] == pref else 1, c["name"].lower()))
-print(json.dumps({"ok": True, "cameras": out, "host": os.environ["HOST"], "port": os.environ["PORT"]}))
-PY
-}
+cmd_list() { http list; }
 
 cmd_snapshot() {
   local cam=${1:-}
-  [[ -n $cam ]] || fail "camera required"
-  local out="$CACHE_DIR/${cam}.jpg"
-  local tmp="$out.tmp.$$"
-  local url="$BASE/api/${cam}/latest.jpg"
-  local t
-  t=$(token) || true
-  local -a args=(-sS --connect-timeout "$TIMEOUT" --max-time "$SNAPSHOT_TIMEOUT" -o "$tmp" -w '%{http_code}')
-  [[ -n ${t:-} ]] && args+=(-H "Authorization: Bearer $t")
-  local code
-  code=$(curl "${args[@]}" "$url" || echo 000)
-  if [[ $code != 200 ]] || [[ ! -s $tmp ]]; then
-    rm -f "$tmp"
-    fail "snapshot failed ($code)"
-  fi
-  mv -f "$tmp" "$out"
-  printf '%s\n' "$out"
+  [[ -n $cam ]] || json_fail "camera required"
+  http snapshot "$cam"
 }
 
 cmd_capture() {
   local cam=${1:-}
   local display=${2:-}
-  [[ -n $cam ]] || fail "camera required"
-  [[ -z $display ]] && display=$(pretty_name "$cam")
+  [[ -n $cam ]] || json_fail "camera required"
 
-  local latest
-  # Debounce: reuse a fresh archive file for this camera
+  local lock="$CACHE_DIR/capture-${cam}.lock"
+  exec 9>"$lock"
+  if ! flock -w 20 9; then
+    json_fail "capture lock timeout"
+  fi
+
   local newest
   newest=$(ls -1t "$ARCHIVE_DIR"/"$cam"-*.jpg 2>/dev/null | head -1 || true)
   if [[ -n $newest ]]; then
@@ -203,17 +151,20 @@ cmd_capture() {
     fi
   fi
 
-  latest=$(cmd_snapshot "$cam") || exit 1
-  local ts
+  local latest
+  latest=$(http snapshot "$cam") || exit 1
+  [[ -z $display ]] && display=$(pretty_name "$cam")
+  local ts dest
   ts=$(date +%s)
-  local dest="$ARCHIVE_DIR/${cam}-${ts}.jpg"
-  if command -v convert >/dev/null 2>&1; then
+  dest="$ARCHIVE_DIR/${cam}-${ts}.jpg"
+  if command -v magick >/dev/null 2>&1; then
+    magick "$latest" -resize '960>' "$dest" 2>/dev/null || cp -f "$latest" "$dest"
+  elif command -v convert >/dev/null 2>&1; then
     convert "$latest" -resize '960>' "$dest" 2>/dev/null || cp -f "$latest" "$dest"
   else
     cp -f "$latest" "$dest"
   fi
 
-  # Prune per-camera
   local -a keep
   mapfile -t keep < <(ls -1t "$ARCHIVE_DIR"/"$cam"-*.jpg 2>/dev/null || true)
   local i
@@ -221,7 +172,7 @@ cmd_capture() {
     rm -f "${keep[$i]}"
   done
 
-  if [[ -n $display ]] && command -v notify-send >/dev/null 2>&1; then
+  if (( DO_NOTIFY )) && [[ -n $display ]] && command -v notify-send >/dev/null 2>&1; then
     local click
     click=$(viewer_command "$dest")
     notify-send -t "$NOTIFY_TIMEOUT" -i "$dest" \
@@ -234,6 +185,7 @@ cmd_capture() {
 
 cmd_events() {
   local n=${1:-12}
+  n=$(int_or "$n" 12)
   ARCHIVE_DIR="$ARCHIVE_DIR" N="$n" python3 <<'PY'
 import json, os, re
 from pathlib import Path
@@ -259,38 +211,55 @@ PY
 
 cmd_stream() {
   local cam=${1:-}
-  [[ -n $cam ]] || fail "camera required"
-  printf '%s\n' "$(rtsp_url "$cam")"
+  [[ -n $cam ]] || json_fail "camera required"
+  http stream "$cam"
 }
 
 cmd_live() {
   local cam=${1:-}
-  [[ -n $cam ]] || fail "camera required"
-  exec mpv --title="frigate-cam:$cam" --mute=yes --no-audio --rtsp-transport=tcp "$(rtsp_url "$cam")"
+  [[ -n $cam ]] || json_fail "camera required"
+  command -v mpv >/dev/null || json_fail "mpv not installed"
+  exec mpv --title="frigate-cam:${cam}" --mute=yes --no-audio --rtsp-transport=tcp "$(http stream "$cam")"
+}
+
+kill_pidfile() {
+  local pid
+  [[ -f $PIN_PID_FILE ]] || return 0
+  pid=$(cat "$PIN_PID_FILE" 2>/dev/null || true)
+  if [[ -n ${pid:-} && $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    sleep 0.2
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PIN_PID_FILE" "$PIN_CAM_FILE"
 }
 
 cmd_unpin() {
+  kill_pidfile
+  python3 -c 'import json; print(json.dumps({"ok":True,"pinned":False}))'
+}
+
+cmd_pin_status() {
+  local pid cam=""
   if [[ -f $PIN_PID_FILE ]]; then
-    local pid
     pid=$(cat "$PIN_PID_FILE" 2>/dev/null || true)
-    if [[ -n ${pid:-} ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      sleep 0.2
-      kill -9 "$pid" 2>/dev/null || true
+    [[ -f $PIN_CAM_FILE ]] && cam=$(cat "$PIN_CAM_FILE" 2>/dev/null || true)
+    if [[ -n ${pid:-} && $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      python3 -c 'import json,sys; print(json.dumps({"ok":True,"pinned":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
+      return 0
     fi
     rm -f "$PIN_PID_FILE" "$PIN_CAM_FILE"
   fi
-  # Also clear any leftover titled windows
-  pkill -f 'mpv --title=frigate-cam-pin:' 2>/dev/null || true
-  printf '{"ok":true,"pinned":false}\n'
+  python3 -c 'import json; print(json.dumps({"ok":True,"pinned":False}))'
 }
 
 cmd_pin() {
   local cam=${1:-}
-  [[ -n $cam ]] || fail "camera required"
-  cmd_unpin >/dev/null
-  mkdir -p "$(dirname "$PIN_PID_FILE")"
-  # Geometry: ~480px wide, bottom-right-ish; Hyprland float rules also apply by title.
+  [[ -n $cam ]] || json_fail "camera required"
+  command -v mpv >/dev/null || json_fail "mpv not installed"
+  kill_pidfile
+  local url
+  url=$(http stream "$cam") || exit 1
   nohup mpv \
     --title="frigate-cam-pin:${cam}" \
     --force-window=yes \
@@ -300,109 +269,60 @@ cmd_pin() {
     --no-audio \
     --loop-file=inf \
     --rtsp-transport=tcp \
-    "$(rtsp_url "$cam")" \
+    "$url" \
     >/dev/null 2>&1 &
   local pid=$!
-  echo "$pid" >"$PIN_PID_FILE"
-  echo "$cam" >"$PIN_CAM_FILE"
-  printf '{"ok":true,"pinned":true,"camera":"%s","pid":%s}\n' "$cam" "$pid"
-}
-
-label_ok() {
-  local label=$1
-  local IFS=,
-  local l
-  for l in $LABELS; do
-    l="${l#"${l%%[![:space:]]*}"}"
-    l="${l%"${l##*[![:space:]]}"}"
-    [[ -z $l ]] && continue
-    [[ ${label,,} == "${l,,}" ]] && return 0
-  done
-  return 1
+  sleep 0.15
+  if ! kill -0 "$pid" 2>/dev/null; then
+    json_fail "mpv exited immediately"
+  fi
+  printf '%s\n' "$pid" >"$PIN_PID_FILE"
+  printf '%s\n' "$cam" >"$PIN_CAM_FILE"
+  python3 -c 'import json,sys; print(json.dumps({"ok":True,"pinned":True,"camera":sys.argv[1],"pid":int(sys.argv[2])}))' "$cam" "$pid"
 }
 
 cmd_watch() {
-  # Poll Frigate events API (MQTT often disabled). Emit NDJSON like UniFi watch:
-  # {"type":"motion","camera":"front_door","label":"person","ended":false}
-  local after=0
-  after=$(date +%s)
-  # Catch recent events from last minute on start so we don't miss mid-burst
-  after=$((after - 60))
+  local after
+  after=$(( $(date +%s) - 60 ))
   local seen_file="$CACHE_DIR/watch-seen"
-  touch "$seen_file"
-
+  local backoff=1
+  export FRIGATE_SEEN_FILE="$seen_file"
   while true; do
-    local body
-    body=$(http_get "$BASE/api/events?limit=25&after=$after" --max-time 10 2>/dev/null || true)
-    if [[ -n $body ]]; then
-      AFTER="$after" SEEN_FILE="$seen_file" LABELS="$LABELS" python3 - "$body" <<'PY' || true
-import json, os, sys, time
-labels = {x.strip().lower() for x in os.environ.get("LABELS", "").split(",") if x.strip()}
-seen_path = os.environ["SEEN_FILE"]
-try:
-    with open(seen_path) as f:
-        seen = set(x.strip() for x in f if x.strip())
-except FileNotFoundError:
-    seen = set()
-try:
-    events = json.loads(sys.argv[1])
-except Exception:
-    sys.exit(0)
-if not isinstance(events, list):
-    sys.exit(0)
-new_seen = list(seen)
-for ev in sorted(events, key=lambda e: e.get("start_time") or 0):
-    eid = ev.get("id") or ""
-    if not eid or eid in seen:
-        continue
-    label = (ev.get("label") or "").lower()
-    if labels and label not in labels:
-        seen.add(eid)
-        new_seen.append(eid)
-        continue
-    cam = ev.get("camera") or ""
-    if not cam:
-        continue
-    print(json.dumps({
-        "type": "motion",
-        "camera": cam,
-        "label": label,
-        "ended": False,
-        "id": eid,
-        "ts": ev.get("start_time") or time.time(),
-    }), flush=True)
-    seen.add(eid)
-    new_seen.append(eid)
-# Cap seen set
-new_seen = new_seen[-500:]
-with open(seen_path, "w") as f:
-    f.write("\n".join(new_seen) + ("\n" if new_seen else ""))
-PY
-      after=$(date +%s)
-      after=$((after - 5))
+    export FRIGATE_AFTER="$after"
+    if http watch-poll; then
+      backoff=1
+      after=$(( $(date +%s) - 5 ))
+    else
+      sleep "$backoff"
+      if (( backoff < 30 )); then
+        backoff=$(( backoff * 2 ))
+      fi
     fi
-    # bash sleep fractional
-    python3 -c "import time; time.sleep(max(0.5, int('${POLL_MS}')/1000.0))"
+    # bash sleep; POLL_MS already validated as integer
+    python3 -c 'import os,time; time.sleep(max(0.5, int(os.environ["FRIGATE_POLL_MS"])/1000.0))'
   done
 }
+
+export FRIGATE_POLL_MS="$POLL_MS"
 
 cmd=${1:-}
 shift || true
 
 case "$cmd" in
-  list)     cmd_list ;;
-  snapshot) cmd_snapshot "$@" ;;
-  capture)  cmd_capture "$@" ;;
-  events)   cmd_events "$@" ;;
-  stream)   cmd_stream "$@" ;;
-  live)     cmd_live "$@" ;;
-  pin)      cmd_pin "$@" ;;
-  unpin)    cmd_unpin ;;
-  watch)    cmd_watch ;;
+  list)        cmd_list ;;
+  snapshot)    cmd_snapshot "$@" ;;
+  capture)     cmd_capture "$@" ;;
+  events)      cmd_events "$@" ;;
+  stream)      cmd_stream "$@" ;;
+  live)        cmd_live "$@" ;;
+  pin)         cmd_pin "$@" ;;
+  unpin)       cmd_unpin ;;
+  pin-status)  cmd_pin_status ;;
+  watch)       cmd_watch ;;
   ""|-h|--help|help)
-    sed -n '2,30p' "$0"
+    sed -n '2,24p' "$0"
     ;;
   *)
-    fail "unknown command: $cmd"
+    json_fail "unknown command: $cmd"
     ;;
 esac

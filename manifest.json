@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "shawnmarck.frigate-cameras",
   "name": "Frigate Cameras",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Shawn Marck",
   "description": "Frigate cameras: one icon in the bar, live view in a panel, optional pinned float",
   "homepage": "https://github.com/shawnmarck/home-ip-cam-viewer",
@@ -21,8 +21,10 @@
     "defaultSection": "right",
     "defaults": {
       "host": "192.168.1.1",
+      "scheme": "http",
       "port": 8971,
       "rtspPort": 8554,
+      "go2rtcPort": 1984,
       "alertCameras": "",
       "alertLabels": "person,car,dog,cat,bicycle",
       "notify": true,
@@ -33,7 +35,7 @@
       "captureThrottleMs": 25000,
       "archiveKeep": 60,
       "pollMs": 2000,
-      "eventsUrl": "http://{host}:{port}/cameras/{camera}",
+      "eventsUrl": "{scheme}://{host}:{port}/#cameras/{camera}",
       "defaultCamera": "front_door"
     },
     "schema": [
@@ -53,6 +55,23 @@
         "step": 1,
         "defaultValue": 8971,
         "description": "Frigate UI / API HTTP port (often 8971)."
+      },
+      {
+        "key": "scheme",
+        "type": "string",
+        "label": "Frigate URL scheme",
+        "defaultValue": "http",
+        "description": "http or https. Port 8971 is often TLS in newer Frigate; this LAN widget defaults to http. Session JWTs in ~/.config/frigate-cam/token expire (often 24h) and are not auto-refreshed — prefer an unauthenticated LAN API if you can."
+      },
+      {
+        "key": "go2rtcPort",
+        "type": "integer",
+        "label": "go2rtc HTTP port",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 1984,
+        "description": "Used only to discover whether a _sub restream exists. Stream names only; never logs RTSP camera passwords."
       },
       {
         "key": "rtspPort",

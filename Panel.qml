@@ -23,7 +23,9 @@ Panel {
 
   readonly property string host: setting("host", "192.168.1.1")
   readonly property int port: setting("port", 8971)
+  readonly property string scheme: setting("scheme", "http")
   readonly property int rtspPort: setting("rtspPort", 8554)
+  readonly property int go2rtcPort: setting("go2rtcPort", 1984)
   readonly property int archiveKeep: setting("archiveKeep", 60)
   readonly property int pollMs: setting("pollMs", 2000)
   readonly property string alertLabels: setting("alertLabels", "person,car,dog,cat,bicycle")
@@ -34,7 +36,9 @@ Panel {
     return [root.script,
             "--host", root.host,
             "--port", String(root.port),
+            "--scheme", root.scheme,
             "--rtsp-port", String(root.rtspPort),
+            "--go2rtc-port", String(root.go2rtcPort),
             "--archive-keep", String(root.archiveKeep),
             "--labels", root.alertLabels,
             "--poll-ms", String(root.pollMs),
@@ -124,16 +128,28 @@ Panel {
   Process {
     id: streamProc
     property string cameraId: ""
+    property string pendingId: ""
     stdout: StdioCollector {
       onStreamFinished: {
         var url = text.trim()
         if (url.indexOf("rtsp://") === 0) root.setStream(streamProc.cameraId, url)
       }
     }
+    onExited: {
+      if (streamProc.pendingId !== "") {
+        var next = streamProc.pendingId
+        streamProc.pendingId = ""
+        root.resolveStream(next)
+      }
+    }
   }
 
   function resolveStream(id) {
-    if (id === "" || streams[id] || streamProc.running) return
+    if (id === "" || streams[id]) return
+    if (streamProc.running) {
+      streamProc.pendingId = id
+      return
+    }
     streamProc.cameraId = id
     streamProc.command = root.cmd(["stream", id])
     streamProc.running = true
@@ -247,6 +263,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       thumbTimer.cursor = 0
+      if (!listProc.running) listProc.running = true
       root.grab(mainShot, root.selectedId)
       root.resolveStream(root.selectedId)
       root.refreshEvents()
@@ -279,6 +296,18 @@ Panel {
           return
         }
         root.onMotion(event.camera)
+      }
+    }
+    onExited: watchRestart.restart()
+  }
+
+  Timer {
+    id: watchRestart
+    interval: 2000
+    onTriggered: {
+      if (!watchProc.running) {
+        watchProc.command = root.cmd(["watch"])
+        watchProc.running = true
       }
     }
   }
@@ -318,7 +347,7 @@ Panel {
 
     captureProc.command = notify
       ? root.cmd(["capture", id, nameOf(id)])
-      : root.cmd(["capture", id])
+      : root.cmd(["--no-notify", "capture", id])
     captureProc.running = true
   }
 
@@ -391,14 +420,28 @@ Panel {
     }
   }
 
+  Timer {
+    id: pinStatusTimer
+    interval: 4000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: {
+      if (pinProc.running) return
+      pinProc.command = root.cmd(["pin-status"])
+      pinProc.running = true
+    }
+  }
+
   function pinSelected() {
     var id = root.reviewing ? root.reviewCamera : root.selectedId
-    if (id === "") return
+    if (id === "" || pinProc.running) return
     pinProc.command = root.cmd(["pin", id])
     pinProc.running = true
   }
 
   function unpin() {
+    if (pinProc.running) return
     pinProc.command = root.cmd(["unpin"])
     pinProc.running = true
     root.pinnedId = ""
@@ -429,7 +472,7 @@ Panel {
   // ----------------------------------------------------------------- frigate
 
   readonly property string eventsUrl: setting("eventsUrl",
-    "http://{host}:{port}/cameras/{camera}")
+    "{scheme}://{host}:{port}/#cameras/{camera}")
 
   Process {
     id: browserProc
@@ -438,6 +481,7 @@ Panel {
   function openFrigate(id) {
     if (id === "") return
     var url = eventsUrl
+      .replace("{scheme}", scheme)
       .replace("{host}", host)
       .replace("{port}", String(port))
       .replace("{camera}", id)
