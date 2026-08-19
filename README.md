@@ -1,4 +1,4 @@
-# home-ip-cam-viewer
+# omarchy-frigate
 
 Omarchy bar widget for [Frigate](https://frigate.video/) cameras — inspired by
 [omarchy-unifi-protect](https://github.com/jankeesvw/omarchy-unifi-protect).
@@ -15,7 +15,7 @@ Live decode runs only while the panel is open, or while a **popout** float is up
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/shawnmarck/home-ip-cam-viewer.git --enable
+omarchy plugin add https://github.com/shawnmarck/omarchy-frigate.git --enable
 omarchy restart shell
 ```
 

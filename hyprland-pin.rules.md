@@ -1,7 +1,7 @@
 # Hyprland rules for the camera **popout** (mpv float)
 
 The bar panel **Pin** control is in-widget (keeps the Omarchy dropdown open).
-These rules are only for the detached mpv popout window.
+These rules are only for the detached mpv popout window from **omarchy-frigate**.
 
 Omarchy Lua (`~/.config/hypr/looknfeel.lua`):
 
