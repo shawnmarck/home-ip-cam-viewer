@@ -244,6 +244,13 @@ Panel {
     }
   }
 
+  function refreshRoster() {
+    if (!listProc.running) listProc.running = true
+    if (!pingProc.running) pingProc.running = true
+  }
+
+  onOpenedChanged: if (opened) root.refreshRoster()
+
   // Cheap reachability only — /api/version, every 5 minutes.
   Timer {
     interval: 300000
