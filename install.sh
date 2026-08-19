@@ -9,8 +9,8 @@ rsync -a --delete \
   --exclude '.git/' \
   --exclude 'PLAN.md' \
   --exclude '.probe*' \
-  --exclude '*.jpg' \
   --include 'preview.jpg' \
+  --exclude '*.jpg' \
   --exclude 'install.sh' \
   "$ROOT/" "$DST/"
 chmod 755 "$DST/bin/frigate-cam" "$DST/bin/frigate_http.py"
