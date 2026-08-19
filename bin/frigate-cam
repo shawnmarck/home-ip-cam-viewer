@@ -291,8 +291,13 @@ cmd_popout() {
   require_cam "$cam"
   command -v mpv >/dev/null || json_fail "mpv not installed"
   kill_pidfile
-  if [[ -z $url || $url != rtsp://* ]]; then
+  if [[ -n $url && $url =~ ^rtsp://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; then
+    :
+  else
     url=$(http stream "$cam") || exit 1
+  fi
+  if [[ ! $url =~ ^rtsp://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; then
+    json_fail "invalid rtsp url"
   fi
   nohup mpv \
     --title="frigate-cam-popout:${cam}" \
