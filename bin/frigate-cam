@@ -111,14 +111,34 @@ pretty_name() {
   printf '%s' "${out^}"
 }
 
+# Notification click runs through omarchy-exec. Only allowlisted image
+# viewers may appear in that string; anything else falls back to xdg-open.
 viewer_command() {
-  local quoted
-  printf -v quoted '%q' "$1"
-  if [[ "$VIEWER" == *"{path}"* ]]; then
-    printf '%s' "${VIEWER//\{path\}/$quoted}"
-  else
-    printf '%s %s' "$VIEWER" "$quoted"
-  fi
+  local path=$1 quoted bin="" tok
+  local -a tokens=()
+  printf -v quoted '%q' "$path"
+  read -r -a tokens <<< "$VIEWER"
+  (( ${#tokens[@]} > 0 )) && bin=$(basename -- "${tokens[0]}")
+  case "$bin" in
+    xdg-open|imv|mpv|loupe|eog|feh|qimgv) ;;
+    *) bin=xdg-open ;;
+  esac
+  local out=$bin saw_path=0
+  local i
+  for ((i = 1; i < ${#tokens[@]}; i++)); do
+    tok=${tokens[i]}
+    if [[ $tok == "{path}" ]]; then
+      out+=" $quoted"
+      saw_path=1
+    elif [[ $tok =~ ^--?[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
+      out+=" $tok"
+    else
+      printf '%s %s' "$bin" "$quoted"
+      return
+    fi
+  done
+  (( saw_path )) || out+=" $quoted"
+  printf '%s' "$out"
 }
 
 cmd_ping() { http ping; }

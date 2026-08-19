@@ -92,6 +92,7 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 - Bar icon: white while Frigate answers a 5-minute `/api/version` ping; grey if not. Alerts still highlight the icon.
 - MQTT is not required — `watch` polls Frigate `/api/events` (no event thumbnails) and reconnects on failure.
 - Snapshot stills use unique files so the panel can refresh without Qt cache freeze.
+- Notification clicks (`viewerCommand`) may only run `xdg-open`, `imv`, `mpv`, `loupe`, `eog`, `feh`, or `qimgv`. Other values fall back to `xdg-open`.
 - Do not commit Frigate tokens or LAN credentials; keep them in `~/.config/frigate-cam/`.
 
 ## License

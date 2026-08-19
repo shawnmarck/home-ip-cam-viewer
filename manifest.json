@@ -109,7 +109,7 @@
         "type": "string",
         "label": "Notification click command",
         "defaultValue": "xdg-open {path}",
-        "description": "{path} is replaced with the archived JPEG."
+        "description": "{path} is replaced with the archived JPEG. Only xdg-open, imv, mpv, loupe, eog, feh, or qimgv (plus simple flags) are allowed; anything else falls back to xdg-open."
       },
       {
         "key": "panelWidth",
