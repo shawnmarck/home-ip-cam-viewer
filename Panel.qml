@@ -4,12 +4,13 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
-// Frigate cameras: bar icon + Omarchy panel + optional pinned float.
+// Frigate cameras: bar icon + Omarchy panel + optional mpv popout.
 // Backend: bin/frigate-cam (Frigate HTTP API + go2rtc RTSP). No camera
 // credentials in this process — streams go through go2rtc on the NVR host.
 //
 // Idle: polls Frigate /api/events (MQTT often disabled). Live decode only
-// while the panel is open or a pin window is running.
+// while the panel is open or a popout window is running.
+// Pin keeps the dropdown open; Popout detaches the selected camera to mpv.
 Panel {
   id: root
 
