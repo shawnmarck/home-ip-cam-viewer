@@ -552,13 +552,28 @@ Panel {
     id: browserProc
   }
 
+  function isSafeCam(id) {
+    return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)
+  }
+
+  function isSafeHost(h) {
+    return /^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(h) && h.indexOf("..") < 0
+  }
+
   function openFrigate(id) {
-    if (id === "") return
+    if (!root.isSafeCam(id) || !root.isSafeHost(root.host)) return
+    var s = root.scheme === "https" ? "https" : "http"
+    var base = s + "://" + root.host + ":" + root.port
+    var fallback = base + "/#cameras/" + id
     var url = eventsUrl
-      .replace("{scheme}", scheme)
-      .replace("{host}", host)
-      .replace("{port}", String(port))
+      .replace("{scheme}", s)
+      .replace("{host}", root.host)
+      .replace("{port}", String(root.port))
       .replace("{camera}", id)
+    if (url.indexOf(base + "/") !== 0 && url !== base && url.indexOf(base + "#") !== 0)
+      url = fallback
+    if (url.indexOf(s + "://") !== 0 || /\s/.test(url) || url.indexOf("@") >= 0)
+      url = fallback
     browserProc.command = ["xdg-open", url]
     browserProc.running = true
     root.close()

@@ -182,7 +182,7 @@
         "type": "string",
         "label": "Open in Frigate URL",
         "defaultValue": "http://{host}:{port}/cameras/{camera}",
-        "description": "{host}, {port}, and {camera} are substituted."
+        "description": "{scheme}, {host}, {port}, and {camera} are substituted. The result must stay on the configured Frigate host; otherwise the default camera page is opened."
       }
     ]
   }
