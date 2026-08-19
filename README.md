@@ -61,7 +61,8 @@ Pinned float Hyprland rules: see [`hyprland-pin.rules.md`](hyprland-pin.rules.md
 | Click large view | Open that camera in Frigate |
 | Alert | Icon lights + camera name; optional notify + archive still |
 
-Test the icon without waiting for a detection:
+Test the icon without waiting for a detection (off by default; set `"testIpc": true`
+in the widget settings first):
 
 ```bash
 omarchy-shell shawnmarck.frigate-cameras.test motion front_door

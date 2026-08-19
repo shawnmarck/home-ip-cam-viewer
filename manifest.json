@@ -105,6 +105,13 @@
         "description": "Desktop notification with the snapshot when an alert is filed."
       },
       {
+        "key": "testIpc",
+        "type": "boolean",
+        "label": "Enable test IPC",
+        "defaultValue": false,
+        "description": "Expose shawnmarck.frigate-cameras.test so you can fake a motion event from the shell. Leave off."
+      },
+      {
         "key": "viewerCommand",
         "type": "string",
         "label": "Notification click command",

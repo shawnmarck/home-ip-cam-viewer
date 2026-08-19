@@ -53,6 +53,7 @@ Panel {
   readonly property int motionHoldMs: setting("motionHoldMs", 45000)
   readonly property int captureThrottleMs: setting("captureThrottleMs", 25000)
   readonly property bool notify: setting("notify", true)
+  readonly property bool testIpc: setting("testIpc", false) === true
 
   property var cameras: []
   property bool reachable: true
@@ -522,6 +523,7 @@ Panel {
   }
 
   IpcHandler {
+    enabled: root.testIpc
     target: "shawnmarck.frigate-cameras.test"
 
     function motion(name: string): string {
