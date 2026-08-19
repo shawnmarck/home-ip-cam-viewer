@@ -250,8 +250,6 @@ Panel {
     if (!pingProc.running) pingProc.running = true
   }
 
-  onOpenedChanged: if (opened) root.refreshRoster()
-
   // Cheap reachability only — /api/version, every 5 minutes.
   Timer {
     interval: 300000
@@ -330,7 +328,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       thumbTimer.cursor = 0
-      if (!listProc.running) listProc.running = true
+      root.refreshRoster()
       root.grab(mainShot, root.selectedId)
       root.resolveAllStreams()
       root.refreshEvents()
