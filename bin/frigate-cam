@@ -3,11 +3,12 @@
 #
 #   frigate-cam list
 #   frigate-cam snapshot <camera>
+#   frigate-cam snapshots <camera> [camera...]
 #   frigate-cam capture <camera> [display-name]
 #   frigate-cam events [n]
 #   frigate-cam stream <camera>
 #   frigate-cam live <camera>
-#   frigate-cam popout <camera> [rtsp-url]
+#   frigate-cam popout <camera> [rtsp-url] [--portrait]
 #   frigate-cam popout-close
 #   frigate-cam popout-status
 #   frigate-cam watch
@@ -15,7 +16,7 @@
 # Options before the command:
 #   --host --port --scheme --go2rtc-port --rtsp-port
 #   --archive-keep --viewer --labels --poll-ms --token-file
-#   --no-notify
+#   --no-notify --portrait
 #
 # Token is read by bin/frigate_http.py from FRIGATE_TOKEN or the token file.
 # It is never passed on a command line.
@@ -37,6 +38,7 @@ LABELS="${FRIGATE_ALERT_LABELS:-person,car,dog,cat,bicycle}"
 POLL_MS="${FRIGATE_POLL_MS:-2000}"
 TOKEN_FILE="${FRIGATE_TOKEN_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/frigate-cam/token}"
 DO_NOTIFY=1
+PORTRAIT=0
 TLS_INSECURE="${FRIGATE_TLS_INSECURE:-0}"
 DEFAULT_CAMERA="${FRIGATE_DEFAULT_CAMERA:-front_door}"
 
@@ -54,6 +56,7 @@ while [[ $# -gt 0 ]]; do
     --token-file)    TOKEN_FILE="${2:-}"; shift 2 ;;
     --no-notify)     DO_NOTIFY=0; shift ;;
     --tls-insecure)  TLS_INSECURE=1; shift ;;
+    --portrait)      PORTRAIT=1; shift ;;
     --) shift; break ;;
     *) break ;;
   esac
@@ -153,6 +156,15 @@ cmd_snapshot() {
   [[ -n $cam ]] || json_fail "camera required"
   require_cam "$cam"
   http snapshot "$cam"
+}
+
+cmd_snapshots() {
+  local cam
+  (( $# > 0 )) || json_fail "camera required"
+  for cam in "$@"; do
+    require_cam "$cam"
+  done
+  http snapshots "$@"
 }
 
 cmd_capture() {
@@ -283,8 +295,18 @@ cmd_popout_close() {
 }
 
 cmd_popout() {
-  local cam=${1:-}
-  local url=${2:-}
+  local cam="" url="" portrait=$PORTRAIT
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --portrait) portrait=1 ;;
+      *)
+        if [[ -z $cam ]]; then cam=$a
+        elif [[ -z $url ]]; then url=$a
+        fi
+        ;;
+    esac
+  done
   [[ -n $cam ]] || json_fail "camera required"
   require_cam "$cam"
   command -v mpv >/dev/null || json_fail "mpv not installed"
@@ -297,11 +319,13 @@ cmd_popout() {
   if [[ ! $url =~ ^rtsp://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; then
     json_fail "invalid rtsp url"
   fi
+  local geo="480x270-24-48"
+  (( portrait )) && geo="270x480-24-48"
   nohup mpv \
     --title="frigate-cam-popout:${cam}" \
     --force-window=yes \
     --ontop \
-    --geometry=480x270-24-48 \
+    --geometry="$geo" \
     --mute=yes \
     --no-audio \
     --loop-file=inf \
@@ -346,6 +370,7 @@ case "$cmd" in
   ping)        cmd_ping ;;
   list)        cmd_list ;;
   snapshot)    cmd_snapshot "$@" ;;
+  snapshots)   cmd_snapshots "$@" ;;
   capture)     cmd_capture "$@" ;;
   events)      cmd_events "$@" ;;
   stream)      cmd_stream "$@" ;;

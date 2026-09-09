@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "shawnmarck.frigate-cameras",
   "name": "Frigate Cameras",
-  "version": "0.1.1",
+  "version": "0.1.5",
   "author": "Shawn Marck",
   "description": "Frigate cameras: one icon in the bar, live view in a panel, optional popout float",
   "homepage": "https://github.com/shawnmarck/omarchy-frigate",
@@ -36,7 +36,9 @@
       "archiveKeep": 60,
       "pollMs": 2000,
       "eventsUrl": "{scheme}://{host}:{port}/#cameras/{camera}",
-      "defaultCamera": "front_door"
+      "defaultCamera": "front_door",
+      "portraitCameras": "",
+      "liveThumbs": true
     },
     "schema": [
       {
@@ -183,6 +185,20 @@
         "label": "Default camera",
         "defaultValue": "front_door",
         "description": "Camera id selected when the panel first opens."
+      },
+      {
+        "key": "portraitCameras",
+        "type": "string",
+        "label": "Portrait cameras",
+        "defaultValue": "",
+        "description": "Camera ids to letterbox as portrait (e.g. driveway,hvac). Empty uses Frigate detect size (height greater than width). Stops 9:16 feeds from looking zoomed in a 16:9 crop."
+      },
+      {
+        "key": "liveThumbs",
+        "type": "boolean",
+        "label": "Live thumbnail streams",
+        "defaultValue": true,
+        "description": "After the large view is up, also live-decode the other cameras. Off keeps thumbnails as stills (lighter)."
       },
       {
         "key": "eventsUrl",

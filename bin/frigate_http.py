@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -109,6 +110,48 @@ def cmd_ping() -> None:
     sys.stdout.write("\n")
 
 
+def detect_sizes() -> dict[str, tuple[int, int]]:
+    cache_dir = Path(env("FRIGATE_CACHE_DIR", "/tmp/frigate-cam"))
+    cache_path = cache_dir / "detect-sizes.json"
+    try:
+        if cache_path.is_file() and (time.time() - cache_path.stat().st_mtime) < 1800:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            out: dict[str, tuple[int, int]] = {}
+            for name, pair in raw.items():
+                if not isinstance(pair, list) or len(pair) != 2:
+                    continue
+                w, h = int(pair[0]), int(pair[1])
+                if w > 0 and h > 0:
+                    out[str(name)] = (w, h)
+            if out:
+                return out
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        pass
+    code, body = request(base() + "/api/config", timeout=15)
+    if code != 200:
+        return {}
+    try:
+        cfg = json.loads(body.decode("utf-8"))
+    except Exception:
+        return {}
+    sizes: dict[str, tuple[int, int]] = {}
+    for name, cam in (cfg.get("cameras") or {}).items():
+        det = (cam or {}).get("detect") or {}
+        w, h = det.get("width"), det.get("height")
+        if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+            sizes[str(name)] = (w, h)
+    if sizes:
+        try:
+            cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            cache_path.write_text(
+                json.dumps({k: [v[0], v[1]] for k, v in sizes.items()}),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+    return sizes
+
+
 def cmd_list() -> None:
     pref = env("FRIGATE_DEFAULT_CAMERA", "front_door")
     code, body = request(base() + "/api/stats", timeout=15)
@@ -119,15 +162,22 @@ def cmd_list() -> None:
     except Exception:
         fail("bad stats json")
     cams = stats.get("cameras") or {}
+    sizes = detect_sizes()
     out = []
     for name in cams:
         if not CAM_RE.match(str(name)):
             continue
-        out.append({
+        item = {
             "id": name,
             "name": str(name).replace("_", " ").title(),
             "connected": True,
-        })
+        }
+        size = sizes.get(str(name))
+        if size:
+            item["width"] = size[0]
+            item["height"] = size[1]
+            item["portrait"] = size[1] > size[0]
+        out.append(item)
     out.sort(key=lambda c: (0 if c["id"] == pref else 1, c["name"].lower()))
     json.dump({"ok": True, "cameras": out}, sys.stdout)
     sys.stdout.write("\n")
@@ -149,24 +199,47 @@ def cmd_snapshot() -> None:
     sys.stdout.write(str(dest) + "\n")
 
 
-def cmd_stream() -> None:
-    cam = check_cam(sys.argv[2] if len(sys.argv) > 2 else "")
+def stream_url(cam: str) -> str:
     host = env("FRIGATE_HOST", "192.168.1.1")
     rtsp = env("FRIGATE_RTSP_PORT", "8554")
-    sub = f"{cam}_sub"
-    chosen = sub
-    code, body = request(go2rtc_base() + "/api/streams", timeout=8)
-    if code == 200:
-        try:
-            data = json.loads(body.decode("utf-8"))
-            names = set(data.keys()) if isinstance(data, dict) else set()
-            if sub in names:
-                chosen = sub
-            elif cam in names:
-                chosen = cam
-        except Exception:
-            pass
-    sys.stdout.write(f"rtsp://{host}:{rtsp}/{chosen}\n")
+    return f"rtsp://{host}:{rtsp}/{cam}_sub"
+
+
+def cmd_stream() -> None:
+    cam = check_cam(sys.argv[2] if len(sys.argv) > 2 else "")
+    sys.stdout.write(stream_url(cam) + "\n")
+
+
+def cmd_snapshots() -> None:
+    cams = [check_cam(a) for a in sys.argv[2:] if a]
+    if not cams:
+        fail("camera required")
+    cache = Path(env("FRIGATE_CACHE_DIR", "/tmp/frigate-cam"))
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def one(cam: str) -> tuple[str, str | None]:
+        dest = cache / f"{cam}-{time.time_ns()}.jpg"
+        code, _ = request(
+            f"{base()}/api/{urllib.parse.quote(cam)}/latest.jpg",
+            timeout=20,
+            dest=dest,
+        )
+        if code != 200 or not dest.is_file() or dest.stat().st_size == 0:
+            dest.unlink(missing_ok=True)
+            return cam, None
+        old = sorted(cache.glob(f"{cam}-*.jpg"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in old[8:]:
+            p.unlink(missing_ok=True)
+        return cam, str(dest)
+
+    frames: dict[str, str] = {}
+    workers = min(8, len(cams))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for cam, path in pool.map(one, cams):
+            if path:
+                frames[cam] = path
+    json.dump({"ok": True, "frames": frames}, sys.stdout)
+    sys.stdout.write("\n")
 
 
 def cmd_watch_poll() -> None:
@@ -234,6 +307,8 @@ def main() -> None:
         cmd_snapshot()
     elif cmd == "stream":
         cmd_stream()
+    elif cmd == "snapshots":
+        cmd_snapshots()
     elif cmd == "watch-poll":
         cmd_watch_poll()
     else:

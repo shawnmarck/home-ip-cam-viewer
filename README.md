@@ -47,12 +47,30 @@ chmod 600 ~/.config/frigate-cam/token
 
 Pinned float Hyprland rules: see [`hyprland-pin.rules.md`](hyprland-pin.rules.md).
 
+### Keybind
+
+Add to `~/.config/hypr/bindings.lua` (same family as Audio / Bluetooth / Network):
+
+```lua
+o.bind("SUPER + CTRL + M", "Cameras", "omarchy-shell shell toggle shawnmarck.frigate-cameras")
+```
+
+Then `hyprctl reload`.
+
 ## Usage
 
 | Action | Result |
 |--------|--------|
 | Click bar icon | Toggle panel (also clears Pin) |
-| **Pin** (header) | Keep the whole dropdown open; clicks outside will not dismiss it |
+| **SUPER + CTRL + M** | Toggle panel (global). If pinned, brings keys back to it. |
+| **← / →** (or h l / j k) | Switch selected camera |
+| **1–9** | Jump to camera |
+| **p** | Pin / unpin |
+| **o** | Popout / close popout |
+| **Enter** | Open that camera in Frigate |
+| **Esc** | Close (or back from review / hide keys) |
+| **?** | Show keybinds |
+| **Pin** (header) | Keep the overlay from dismissing on outside click |
 | **Unpin** (header) | Allow outside-click to close the dropdown again |
 | **Popout** | Detach this camera to a floating muted mpv window |
 | **Close popout** | Kill that float (also resets if you close mpv yourself) |
@@ -74,6 +92,7 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 ```bash
 ./bin/frigate-cam --host 192.168.1.1 list
 ./bin/frigate-cam --host 192.168.1.1 snapshot front_door
+./bin/frigate-cam --host 192.168.1.1 snapshots front_door driveway hvac
 ./bin/frigate-cam --host 192.168.1.1 stream front_door
 ./bin/frigate-cam --host 192.168.1.1 popout front_door
 ./bin/frigate-cam popout-status
@@ -89,7 +108,8 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 
 ## Notes
 
-- Live view prefers go2rtc **sub** streams (`<camera>_sub`) and falls back to the main name (~5 fps on a typical Frigate detect/sub restream). While the panel is open, thumbnails use the same substreams (JPEG stills only until each stream connects). Closing the panel stops every decoder.
+- Live view uses go2rtc **sub** streams (`rtsp://host:8554/<camera>_sub`) with no probe on open. Stills are warmed in the background so the panel can paint immediately; the large view starts live first, then the other thumbnails after a short delay. Closing the panel stops every decoder. Set `"liveThumbs": false` to keep thumbnails as stills.
+- **Portrait cameras** (Frigate detect height > width, e.g. driveway/hvac at 720x1280) are letterboxed instead of 16:9-cropped, so they do not look zoomed or sideways. Override with `"portraitCameras": "driveway,hvac"` if detect sizes are missing. Popout uses a tall mpv window for those ids.
 - Bar icon: white while Frigate answers a 5-minute `/api/version` ping; grey if not. Alerts still highlight the icon.
 - MQTT is not required — `watch` polls Frigate `/api/events` (no event thumbnails) and reconnects on failure.
 - Snapshot stills use unique files so the panel can refresh without Qt cache freeze.

@@ -1,5 +1,4 @@
 import QtQuick
-import QtMultimedia
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
@@ -32,6 +31,16 @@ Panel {
   readonly property string alertLabels: setting("alertLabels", "person,car,dog,cat,bicycle")
   readonly property string viewerCommand: setting("viewerCommand", "xdg-open {path}")
   readonly property string defaultCamera: setting("defaultCamera", "front_door")
+  readonly property var portraitCameraIds: {
+    var raw = setting("portraitCameras", "")
+    var parts = Array.isArray(raw) ? raw : String(raw).split(",")
+    var names = []
+    for (var i = 0; i < parts.length; i++) {
+      var name = String(parts[i]).trim().toLowerCase()
+      if (name !== "") names.push(name)
+    }
+    return names
+  }
 
   function cmd(args) {
     return [root.script,
@@ -54,22 +63,42 @@ Panel {
   readonly property int captureThrottleMs: setting("captureThrottleMs", 25000)
   readonly property bool notify: setting("notify", true)
   readonly property bool testIpc: setting("testIpc", false) === true
+  readonly property bool liveThumbs: setting("liveThumbs", true) === true
 
   property var cameras: []
   property bool reachable: true
   property string selectedId: ""
   property var frames: ({})
-  property var streams: ({})
   property var events: []
   property string reviewPath: ""
   property var lastCapture: ({})
   property string motionId: ""
   property string popoutId: ""
   property bool panelPinned: false
+  property bool thumbsMayLive: false
+  property bool showHelp: false
 
   function close() {
-    if (root.panelPinned) return
+    // SUPER+CTRL+M is shell toggle → hide → close(). When pinned, treat that
+    // as "come back" instead of a no-op, so keys land here again.
+    if (root.panelPinned) {
+      root.refocusPanel()
+      return
+    }
     root.controller.hide()
+  }
+
+  function refocusPanel() {
+    if (!root.opened) {
+      root.controller.show()
+      return
+    }
+    popup.focusPrimed = false
+    popup.beginFocusPrime()
+    Qt.callLater(function() {
+      if (!root.opened || !popup.focusTarget) return
+      popup.focusTarget.forceActiveFocus()
+    })
   }
 
   function toggle() {
@@ -132,58 +161,27 @@ Panel {
     frames = next
   }
 
-  function setStream(id, url) {
+  function setFrames(map) {
     var next = {}
-    for (var k in streams) next[k] = streams[k]
-    next[id] = url
-    streams = next
-  }
-
-  readonly property string selectedStream: selectedId !== "" && streams[selectedId]
-    ? streams[selectedId] : ""
-
-  property var streamQueue: []
-
-  Process {
-    id: streamProc
-    property string cameraId: ""
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var url = text.trim()
-        if (url.indexOf("rtsp://") === 0) root.setStream(streamProc.cameraId, url)
-      }
+    for (var k in frames) next[k] = frames[k]
+    for (var id in map) {
+      if (map[id]) next[id] = map[id]
     }
-    onExited: root.pumpStream()
+    frames = next
   }
 
-  function resolveStream(id) {
-    if (id === "" || streams[id]) return
-    for (var i = 0; i < streamQueue.length; i++)
-      if (streamQueue[i] === id) return
-    streamQueue = streamQueue.concat([id])
-    pumpStream()
+  function streamUrl(id) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) return ""
+    if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(root.host) || root.host.indexOf("..") >= 0)
+      return ""
+    return "rtsp://" + root.host + ":" + root.rtspPort + "/" + id + "_sub"
   }
 
-  function resolveAllStreams() {
-    for (var i = 0; i < cameras.length; i++)
-      resolveStream(cameras[i].id)
-  }
-
-  function pumpStream() {
-    if (streamProc.running) return
-    while (streamQueue.length > 0) {
-      var id = streamQueue[0]
-      streamQueue = streamQueue.slice(1)
-      if (id === "" || streams[id]) continue
-      streamProc.cameraId = id
-      streamProc.command = root.cmd(["stream", id])
-      streamProc.running = true
-      return
-    }
-  }
+  readonly property string selectedStream: root.opened && !root.reviewing
+    ? root.streamUrl(root.selectedId) : ""
 
   function streamFor(id) {
-    return id !== "" && streams[id] ? streams[id] : ""
+    return root.streamUrl(id)
   }
 
   implicitWidth: button.implicitWidth + (hasAlert ? label.implicitWidth + Style.space(6) : 0)
@@ -217,6 +215,7 @@ Panel {
             }
             if (!found) root.selectedId = root.cameras[0].id
           }
+          root.warmupFrames(true)
         } catch (e) {
           root.reachable = false
         }
@@ -291,6 +290,30 @@ Panel {
     }
   }
 
+  Process {
+    id: snapsProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var data = JSON.parse(text)
+          if (data.ok && data.frames) root.setFrames(data.frames)
+        } catch (e) {}
+      }
+    }
+  }
+
+  function warmupFrames(force) {
+    if (snapsProc.running || root.cameras.length === 0) return
+    var ids = []
+    for (var i = 0; i < root.cameras.length; i++) {
+      var id = root.cameras[i].id
+      if (force || !root.frames[id]) ids.push(id)
+    }
+    if (ids.length === 0) return
+    snapsProc.command = root.cmd(["snapshots"].concat(ids))
+    snapsProc.running = true
+  }
+
   function grab(proc, id) {
     if (id === "" || proc.running) return
     proc.cameraId = id
@@ -302,7 +325,7 @@ Panel {
     id: mainTimer
     interval: root.refreshMs
     running: root.opened && root.selectedId !== ""
-      && player.playbackState !== MediaPlayer.PlayingState
+      && !mainView.playing && root.frameFor(root.selectedId) === ""
     repeat: true
     triggeredOnStart: true
     onTriggered: root.grab(mainShot, root.selectedId)
@@ -312,7 +335,7 @@ Panel {
     id: thumbTimer
     property int cursor: 0
     interval: 2500
-    // Poster stills only until each thumb stream is up; skip once live.
+    // Fill any thumb that still has no still. Live thumbs start later.
     running: root.opened && root.cameras.length > 1
     repeat: true
     triggeredOnStart: true
@@ -320,19 +343,36 @@ Panel {
       if (root.cameras.length === 0) return
       cursor = (cursor + 1) % root.cameras.length
       var id = root.cameras[cursor].id
-      if (root.streamFor(id) !== "") return
+      if (root.frameFor(id) !== "") return
       root.grab(thumbShot, id)
     }
+  }
+
+  Timer {
+    id: thumbLiveTimer
+    interval: 350
+    onTriggered: if (root.opened && root.liveThumbs) root.thumbsMayLive = true
+  }
+
+  Timer {
+    id: eventsDelay
+    interval: 200
+    onTriggered: root.refreshEvents()
   }
 
   onOpenedChanged: {
     if (opened) {
       thumbTimer.cursor = 0
-      root.refreshRoster()
-      root.grab(mainShot, root.selectedId)
-      root.resolveAllStreams()
-      root.refreshEvents()
+      root.thumbsMayLive = false
+      if (root.cameras.length === 0) root.refreshRoster()
+      if (root.selectedId !== "" && !root.frames[root.selectedId])
+        root.grab(mainShot, root.selectedId)
+      root.warmupFrames(false)
+      eventsDelay.restart()
+      if (root.liveThumbs) thumbLiveTimer.restart()
     } else {
+      root.thumbsMayLive = false
+      root.showHelp = false
       root.reviewPath = ""
     }
   }
@@ -470,6 +510,30 @@ Panel {
     return c ? c.name : String(id)
   }
 
+  function isPortrait(id) {
+    var c = cameraById(id)
+    if (c && Number(c.height) > Number(c.width)) return true
+    if (c && c.portrait === true) return true
+    var idLower = String(id).toLowerCase()
+    var name = nameOf(id).toLowerCase()
+    for (var i = 0; i < portraitCameraIds.length; i++) {
+      if (portraitCameraIds[i] === idLower || portraitCameraIds[i] === name) return true
+    }
+    return false
+  }
+
+  function nativeW(id) {
+    var c = cameraById(id)
+    var w = c ? Number(c.width) : 0
+    return w > 0 ? w : 9
+  }
+
+  function nativeH(id) {
+    var c = cameraById(id)
+    var h = c ? Number(c.height) : 0
+    return h > 0 ? h : 16
+  }
+
   // ------------------------------------------------------------------ popout / pin
 
   Process {
@@ -505,6 +569,7 @@ Panel {
     var url = root.streamFor(id)
     var args = ["popout", id]
     if (url !== "") args.push(url)
+    if (root.isPortrait(id)) args.push("--portrait")
     popoutProc.command = root.cmd(args)
     popoutProc.running = true
   }
@@ -518,6 +583,57 @@ Panel {
 
   function togglePanelPin() {
     root.panelPinned = !root.panelPinned
+  }
+
+  function cameraIndex() {
+    for (var i = 0; i < root.cameras.length; i++)
+      if (root.cameras[i].id === root.selectedId) return i
+    return 0
+  }
+
+  function selectCamera(id) {
+    if (id === "" || !root.cameraById(id)) return
+    root.selectedId = id
+    root.reviewPath = ""
+    if (!root.frames[id]) root.grab(mainShot, id)
+  }
+
+  function selectCameraAt(index) {
+    if (index < 0 || index >= root.cameras.length) return
+    root.selectCamera(root.cameras[index].id)
+  }
+
+  function selectCameraByDelta(delta) {
+    if (root.cameras.length === 0 || delta === 0) return
+    var n = root.cameras.length
+    var next = (root.cameraIndex() + delta) % n
+    if (next < 0) next += n
+    root.selectCamera(root.cameras[next].id)
+  }
+
+  function togglePopout() {
+    var id = root.reviewing ? root.reviewCamera : root.selectedId
+    if (id === "") return
+    if (root.popoutId !== "" && root.popoutId === id) root.popoutClose()
+    else root.popoutSelected()
+  }
+
+  function forceClose() {
+    root.showHelp = false
+    root.panelPinned = false
+    root.controller.hide()
+  }
+
+  function handleClose() {
+    if (root.showHelp) {
+      root.showHelp = false
+      return
+    }
+    if (root.reviewing) {
+      root.reviewPath = ""
+      return
+    }
+    root.forceClose()
   }
 
   IpcHandler {
@@ -629,27 +745,54 @@ Panel {
 
   // ------------------------------------------------------------------- panel
 
-  PopupCard {
+  KeyboardPanel {
     id: popup
     anchorItem: button
     bar: root.bar
     owner: root
     open: root.opened
-    triggerMode: root.panelPinned ? "hover" : "click"
+    focusTarget: keyCatcher
     contentWidth: popup.fittedContentWidth(Style.space(root.panelWidth))
     contentHeight: popup.fittedContentHeight(content.implicitHeight)
 
-    Column {
-      id: content
+    PanelKeyCatcher {
+      id: keyCatcher
       anchors.fill: parent
-      spacing: Style.space(8)
+      onMoveRequested: function(dx, dy) {
+        if (dx !== 0) root.selectCameraByDelta(dx)
+        else if (dy !== 0) root.selectCameraByDelta(dy)
+      }
+      onActivateRequested: {
+        var id = root.reviewing ? root.reviewCamera : root.selectedId
+        if (id !== "") root.openFrigate(id)
+      }
+      onCloseRequested: root.handleClose()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTextKey: function(t) {
+        if (t === "?") {
+          root.showHelp = !root.showHelp
+          return
+        }
+        if (t >= "1" && t <= "9") {
+          root.selectCameraAt(parseInt(t, 10) - 1)
+          return
+        }
+        if (t === "p" || t === "P") root.togglePanelPin()
+        else if (t === "o" || t === "O") root.togglePopout()
+        else if (t === "b" || t === "B") root.reviewPath = ""
+      }
+
+      Column {
+        id: content
+        anchors.fill: parent
+        spacing: Style.space(8)
 
       Row {
         width: parent.width
         spacing: Style.space(8)
 
         PanelSectionHeader {
-          width: parent.width - panelPinChip.width - parent.spacing
+          width: parent.width - headerChips.width - parent.spacing
           text: root.reviewing
             ? (root.nameOf(root.reviewCamera).toUpperCase() + "  \u00b7  "
                + root.agoLongOf(root.reviewTs))
@@ -658,27 +801,54 @@ Panel {
           fontFamily: root.fontFamily
         }
 
-        Rectangle {
-          id: panelPinChip
+        Row {
+          id: headerChips
           anchors.verticalCenter: parent.verticalCenter
-          width: panelPinLabel.implicitWidth + Style.space(12)
-          height: panelPinLabel.implicitHeight + Style.space(6)
-          radius: height / 2
-          color: root.panelPinned ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.6)
+          spacing: Style.space(6)
 
-          Text {
-            id: panelPinLabel
-            anchors.centerIn: parent
-            text: root.panelPinned ? "Unpin" : "Pin"
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            color: root.foreground
+          Rectangle {
+            width: helpChipLabel.implicitWidth + Style.space(12)
+            height: helpChipLabel.implicitHeight + Style.space(6)
+            radius: height / 2
+            color: root.showHelp ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.6)
+
+            Text {
+              id: helpChipLabel
+              anchors.centerIn: parent
+              text: "?"
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              color: root.foreground
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.showHelp = !root.showHelp
+            }
           }
 
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.togglePanelPin()
+          Rectangle {
+            id: panelPinChip
+            width: panelPinLabel.implicitWidth + Style.space(12)
+            height: panelPinLabel.implicitHeight + Style.space(6)
+            radius: height / 2
+            color: root.panelPinned ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.6)
+
+            Text {
+              id: panelPinLabel
+              anchors.centerIn: parent
+              text: root.panelPinned ? "Unpin" : "Pin"
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              color: root.foreground
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.togglePanelPin()
+            }
           }
         }
       }
@@ -690,35 +860,22 @@ Panel {
         color: Qt.rgba(0, 0, 0, 0.35)
         clip: true
 
-        SmoothFrame {
-          id: mainImage
+        CameraView {
+          id: mainView
           anchors.fill: parent
-          source: root.reviewing
+          imageSource: root.reviewing
             ? "file://" + root.reviewPath
             : (root.selected ? root.frameFor(root.selected.id) : "")
-          visible: ready
-        }
-
-        VideoOutput {
-          id: video
-          anchors.fill: parent
-          fillMode: VideoOutput.PreserveAspectCrop
-          visible: !root.reviewing && player.playbackState === MediaPlayer.PlayingState
-        }
-
-        MediaPlayer {
-          id: player
-          videoOutput: video
-          source: root.opened && !root.reviewing ? root.selectedStream : ""
-          onSourceChanged: if (source != "") play()
-          onErrorOccurred: function(err, str) {
-            console.log("shawnmarck.frigate-cameras: stream error", err, str)
-          }
+          streamSource: root.opened && !root.reviewing ? root.selectedStream : ""
+          preferLive: !root.reviewing
+          portrait: root.isPortrait(root.reviewing ? root.reviewCamera : root.selectedId)
+          nativeWidth: root.nativeW(root.reviewing ? root.reviewCamera : root.selectedId)
+          nativeHeight: root.nativeH(root.reviewing ? root.reviewCamera : root.selectedId)
         }
 
         Text {
           anchors.centerIn: parent
-          visible: !mainImage.visible && !video.visible
+          visible: !mainView.ready
           text: root.reachable ? "Connecting" : "Frigate unreachable"
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -809,11 +966,7 @@ Panel {
           MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              var id = root.reviewing ? root.reviewCamera : root.selectedId
-              if (root.popoutId !== "" && root.popoutId === id) root.popoutClose()
-              else root.popoutSelected()
-            }
+            onClicked: root.togglePopout()
           }
         }
       }
@@ -841,26 +994,19 @@ Panel {
             border.color: root.foreground
             opacity: isSelected || hasMotion ? 1 : 0.55
 
-            SmoothFrame {
+            CameraView {
+              id: thumbView
               anchors.fill: parent
               anchors.margins: parent.border.width
-              source: root.frameFor(modelData.id)
-              visible: thumbPlayer.playbackState !== MediaPlayer.PlayingState
-            }
-
-            VideoOutput {
-              id: thumbVideo
-              anchors.fill: parent
-              anchors.margins: parent.border.width
-              fillMode: VideoOutput.PreserveAspectCrop
-              visible: thumbPlayer.playbackState === MediaPlayer.PlayingState
-            }
-
-            MediaPlayer {
-              id: thumbPlayer
-              videoOutput: thumbVideo
-              source: root.opened ? root.streamFor(modelData.id) : ""
-              onSourceChanged: if (source != "") play()
+              imageSource: root.frameFor(modelData.id)
+              streamSource: root.opened && root.thumbsMayLive
+                && modelData.id !== root.selectedId
+                ? root.streamFor(modelData.id) : ""
+              preferLive: root.opened && root.thumbsMayLive
+                && modelData.id !== root.selectedId
+              portrait: root.isPortrait(modelData.id)
+              nativeWidth: root.nativeW(modelData.id)
+              nativeHeight: root.nativeH(modelData.id)
             }
 
             Text {
@@ -878,12 +1024,7 @@ Panel {
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                root.selectedId = modelData.id
-                root.reviewPath = ""
-                root.grab(mainShot, modelData.id)
-                root.resolveStream(modelData.id)
-              }
+              onClicked: root.selectCamera(modelData.id)
             }
           }
         }
@@ -917,8 +1058,14 @@ Panel {
             border.color: root.foreground
 
             SmoothFrame {
-              anchors.fill: parent
+              anchors.centerIn: parent
+              width: root.isPortrait(modelData.camera)
+                ? Math.round(parent.height * root.nativeW(modelData.camera) / root.nativeH(modelData.camera))
+                : parent.width
+              height: parent.height
               source: "file://" + modelData.path
+              fillMode: root.isPortrait(modelData.camera)
+                ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             }
 
             Text {
@@ -948,6 +1095,77 @@ Panel {
           }
         }
       }
+
+      Text {
+        width: parent.width
+        text: "\u2190 \u2192 camera    p pin    o popout    ? keys    esc close"
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        color: root.foreground
+        opacity: 0.45
+        horizontalAlignment: Text.AlignHCenter
+      }
+    }
+
+    Rectangle {
+      visible: root.showHelp
+      anchors.fill: parent
+      color: Qt.rgba(0, 0, 0, 0.82)
+      radius: Style.space(6)
+      z: 10
+
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.showHelp = false
+      }
+
+      Column {
+        anchors.centerIn: parent
+        spacing: Style.space(10)
+
+        Text {
+          text: "KEYS"
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          font.letterSpacing: 1
+          color: root.foreground
+          opacity: 0.55
+        }
+
+        Repeater {
+          model: [
+            { keys: "\u2190 \u2192  h l  j k", action: "Switch camera" },
+            { keys: "1 \u2013 9", action: "Jump to camera" },
+            { keys: "p", action: "Pin / unpin" },
+            { keys: "o", action: "Popout" },
+            { keys: "Enter", action: "Open in Frigate" },
+            { keys: "Esc", action: "Back / close" },
+            { keys: "?", action: "Hide this" }
+          ]
+
+          Row {
+            required property var modelData
+            spacing: Style.space(16)
+
+            Text {
+              width: Style.space(110)
+              text: modelData.keys
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              color: root.foreground
+            }
+
+            Text {
+              text: modelData.action
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              color: root.foreground
+              opacity: 0.7
+            }
+          }
+        }
+      }
+    }
     }
   }
 }
