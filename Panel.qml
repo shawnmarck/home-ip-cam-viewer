@@ -3,13 +3,15 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
-// Frigate cameras: bar icon + Omarchy panel + optional mpv popout.
-// Backend: bin/frigate-cam (Frigate HTTP API + go2rtc RTSP). No camera
-// credentials in this process — streams go through go2rtc on the NVR host.
+// Frigate cameras: bar icon + Omarchy panel + optional mpv popout or
+// bar-docked notch. Backend: bin/frigate-cam (Frigate HTTP API + go2rtc
+// RTSP). No camera credentials in this process — streams go through go2rtc
+// on the NVR host.
 //
 // Idle: polls Frigate /api/events (MQTT often disabled). Live decode only
-// while the panel is open or a popout window is running.
-// Pin keeps the dropdown open; Popout detaches the selected camera to mpv.
+// while the panel is open, a popout window is running, or the dock is up.
+// Pin keeps the dropdown open; Popout detaches to mpv; Dock hangs a mini
+// live view from the bar. Opening dock or popout closes the panel.
 Panel {
   id: root
 
@@ -74,6 +76,7 @@ Panel {
   property var lastCapture: ({})
   property string motionId: ""
   property string popoutId: ""
+  property string dockId: ""
   property bool panelPinned: false
   property bool thumbsMayLive: false
   property bool showHelp: false
@@ -216,6 +219,8 @@ Panel {
             if (!found) root.selectedId = root.cameras[0].id
           }
           root.warmupFrames(true)
+          if (root.dockId !== "" && !root.cameraById(root.dockId))
+            root.dockId = ""
         } catch (e) {
           root.reachable = false
         }
@@ -565,6 +570,7 @@ Panel {
   function popoutSelected() {
     var id = root.reviewing ? root.reviewCamera : root.selectedId
     if (id === "" || popoutProc.running) return
+    if (root.dockId !== "") root.dockClose()
     root.popoutId = id
     var url = root.streamFor(id)
     var args = ["popout", id]
@@ -572,6 +578,45 @@ Panel {
     if (root.isPortrait(id)) args.push("--portrait")
     popoutProc.command = root.cmd(args)
     popoutProc.running = true
+    root.forceClose()
+  }
+
+  function dockOpen(id) {
+    if (!id) id = root.reviewing ? root.reviewCamera : root.selectedId
+    if (id === "") return
+    root.dockId = id
+    root.selectedId = id
+    if (root.popoutId !== "") root.popoutClose()
+    if (!root.frames[id]) root.grab(mainShot, id)
+    root.forceClose()
+  }
+
+  function dockClose() {
+    root.dockId = ""
+  }
+
+  function toggleDock() {
+    var id = root.reviewing ? root.reviewCamera : root.selectedId
+    if (id === "") return
+    if (root.dockId !== "" && root.dockId === id) root.dockClose()
+    else root.dockOpen(id)
+  }
+
+  function dockSelectByDelta(delta) {
+    if (root.cameras.length === 0 || delta === 0) return
+    var i = 0
+    for (var n = 0; n < root.cameras.length; n++) {
+      if (root.cameras[n].id === root.dockId) {
+        i = n
+        break
+      }
+    }
+    var next = (i + delta) % root.cameras.length
+    if (next < 0) next += root.cameras.length
+    var id = root.cameras[next].id
+    root.dockId = id
+    root.selectedId = id
+    if (!root.frames[id]) root.grab(mainShot, id)
   }
 
   function popoutClose() {
@@ -779,6 +824,9 @@ Panel {
         }
         if (t === "p" || t === "P") root.togglePanelPin()
         else if (t === "o" || t === "O") root.togglePopout()
+        else if (t === "d" || t === "D") root.toggleDock()
+        else if (t === "[") dockNotch.nudgeAlong(-1)
+        else if (t === "]") dockNotch.nudgeAlong(1)
         else if (t === "b" || t === "B") root.reviewPath = ""
       }
 
@@ -943,30 +991,56 @@ Panel {
           }
         }
 
-        // Pin / unpin chip
-        Rectangle {
+        Row {
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           anchors.margins: Style.space(6)
-          width: popoutLabel.implicitWidth + Style.space(12)
-          height: popoutLabel.implicitHeight + Style.space(6)
-          radius: height / 2
-          color: Qt.rgba(0, 0, 0, 0.6)
+          spacing: Style.space(6)
 
-          Text {
-            id: popoutLabel
-            anchors.centerIn: parent
-            text: root.popoutId !== "" && root.popoutId === (root.reviewing ? root.reviewCamera : root.selectedId)
-              ? "Close popout" : "Popout"
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            color: root.foreground
+          Rectangle {
+            width: dockLabel.implicitWidth + Style.space(12)
+            height: dockLabel.implicitHeight + Style.space(6)
+            radius: height / 2
+            color: Qt.rgba(0, 0, 0, 0.6)
+
+            Text {
+              id: dockLabel
+              anchors.centerIn: parent
+              text: root.dockId !== "" && root.dockId === (root.reviewing ? root.reviewCamera : root.selectedId)
+                ? "Close dock" : "Dock"
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              color: root.foreground
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.toggleDock()
+            }
           }
 
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.togglePopout()
+          Rectangle {
+            width: popoutLabel.implicitWidth + Style.space(12)
+            height: popoutLabel.implicitHeight + Style.space(6)
+            radius: height / 2
+            color: Qt.rgba(0, 0, 0, 0.6)
+
+            Text {
+              id: popoutLabel
+              anchors.centerIn: parent
+              text: root.popoutId !== "" && root.popoutId === (root.reviewing ? root.reviewCamera : root.selectedId)
+                ? "Close popout" : "Popout"
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              color: root.foreground
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.togglePopout()
+            }
           }
         }
       }
@@ -1098,7 +1172,7 @@ Panel {
 
       Text {
         width: parent.width
-        text: "\u2190 \u2192 camera    p pin    o popout    ? keys    esc close"
+        text: "\u2190 \u2192 camera    p pin    o popout    d dock    [ ] slide    + \u2013 size    ? keys    esc close"
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         color: root.foreground
@@ -1138,6 +1212,9 @@ Panel {
             { keys: "1 \u2013 9", action: "Jump to camera" },
             { keys: "p", action: "Pin / unpin" },
             { keys: "o", action: "Popout" },
+            { keys: "d", action: "Dock to bar" },
+            { keys: "[ ]", action: "Slide dock" },
+            { keys: "+ \u2013", action: "Resize dock" },
             { keys: "Enter", action: "Open in Frigate" },
             { keys: "Esc", action: "Back / close" },
             { keys: "?", action: "Hide this" }
@@ -1167,5 +1244,27 @@ Panel {
       }
     }
     }
+  }
+
+  DockNotch {
+    id: dockNotch
+    bar: root.bar
+    anchorItem: button
+    open: root.dockId !== ""
+    cameraName: root.nameOf(root.dockId)
+    imageSource: root.frameFor(root.dockId)
+    streamSource: root.dockId !== "" ? root.streamFor(root.dockId) : ""
+    portrait: root.isPortrait(root.dockId)
+    nativeWidth: root.nativeW(root.dockId)
+    nativeHeight: root.nativeH(root.dockId)
+    fontFamily: root.fontFamily
+    foreground: root.foreground
+    canCycle: root.cameras.length > 1
+    onCloseRequested: root.dockClose()
+    onActivateRequested: {
+      if (root.dockId !== "") root.selectedId = root.dockId
+      root.controller.show()
+    }
+    onCycleRequested: function(delta) { root.dockSelectByDelta(delta) }
   }
 }

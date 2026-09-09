@@ -7,8 +7,10 @@ Omarchy bar widget for [Frigate](https://frigate.video/) cameras — inspired by
 
 One quiet camera icon in the bar. Click for an Omarchy-styled panel (large live
 view + thumbnails + recent alert stills). Idle stays cheap (event poll only).
-Live decode runs only while the panel is open, or while a **popout** float is up.
+Live decode runs only while the panel is open, a **popout** float is up, or
+the **dock** notch is hanging from the bar.
 **Pin** keeps the dropdown itself open until you unpin it.
+Opening **Dock** or **Popout** closes the panel so you can keep working.
 
 **Plugin id:** `shawnmarck.frigate-cameras`
 
@@ -67,14 +69,24 @@ Then `hyprctl reload`.
 | **1–9** | Jump to camera |
 | **p** | Pin / unpin |
 | **o** | Popout / close popout |
+| **d** | Dock / close dock |
 | **Enter** | Open that camera in Frigate |
 | **Esc** | Close (or back from review / hide keys) |
 | **?** | Show keybinds |
 | **Pin** (header) | Keep the overlay from dismissing on outside click |
 | **Unpin** (header) | Allow outside-click to close the dropdown again |
-| **Popout** | Detach this camera to a floating muted mpv window |
+| **Dock** | Hang a mini live view from the bar (Apple-notch style). Closes the panel. |
+| **Close dock** | Dismiss the notch (hover ×, or Esc) |
+| **Popout** | Detach this camera to a floating muted mpv window. Closes the panel. |
 | **Close popout** | Kill that float (also resets if you close mpv yourself) |
 | Right-click large view | Popout |
+| Drag dock | Slide it along the bar (spot is remembered) |
+| Right-drag dock | Resize (or pull the far-edge grip). `+` / `-` also, `0` resets. |
+| Scroll on dock | Slide it. Ctrl+scroll resizes. |
+| ← / → (after docking) | Slide it. Click the dock to take keys back from another app. Home centers, Esc closes, Enter opens panel. |
+| **[** / **]** | Slide dock from the camera panel |
+| Double-click dock / **Open** | Reopen the full panel (dock stays) |
+| Hover dock | Cycle cameras (‹ ›) or close (×) |
 | Middle-click icon | Open camera in Frigate (browser) |
 | Click large view | Open that camera in Frigate |
 | Alert | Icon lights + camera name; optional notify + archive still |
@@ -108,8 +120,9 @@ omarchy-shell shawnmarck.frigate-cameras.test clear
 
 ## Notes
 
-- Live view uses go2rtc **sub** streams (`rtsp://host:8554/<camera>_sub`) with no probe on open. Stills are warmed in the background so the panel can paint immediately; the large view starts live first, then the other thumbnails after a short delay. Closing the panel stops every decoder. Set `"liveThumbs": false` to keep thumbnails as stills.
-- **Portrait cameras** (Frigate detect height > width, e.g. driveway/hvac at 720x1280) are letterboxed instead of 16:9-cropped, so they do not look zoomed or sideways. Override with `"portraitCameras": "driveway,hvac"` if detect sizes are missing. Popout uses a tall mpv window for those ids.
+- Live view uses go2rtc **sub** streams (`rtsp://host:8554/<camera>_sub`) with no probe on open. Stills are warmed in the background so the panel can paint immediately; the large view starts live first, then the other thumbnails after a short delay. Closing the panel stops panel decoders; a dock or popout keeps its own stream. Set `"liveThumbs": false` to keep thumbnails as stills.
+- **Dock** is a layer-shell overlay on the bar (hangs below a top bar, up from a bottom bar). Left-drag slides it; right-drag (or the far-edge grip) resizes, keeping aspect. `+` / `-` resize, `0` resets size, Home centers. Ctrl+scroll also resizes. After you dock, arrows should work immediately; click another app to type normally, click the dock to take keys back. Size and position are saved in `~/.local/state/omarchy/frigate-cam-dock.json`. Double-click or hover **Open** to reopen the panel; × or Esc dismisses.
+- **Portrait cameras** (Frigate detect height > width, e.g. driveway/hvac at 720x1280) are letterboxed instead of 16:9-cropped, so they do not look zoomed or sideways. Override with `"portraitCameras": "driveway,hvac"` if detect sizes are missing. Popout uses a tall mpv window for those ids; dock uses a tall notch.
 - Bar icon: white while Frigate answers a 5-minute `/api/version` ping; grey if not. Alerts still highlight the icon.
 - MQTT is not required — `watch` polls Frigate `/api/events` (no event thumbnails) and reconnects on failure.
 - Snapshot stills use unique files so the panel can refresh without Qt cache freeze.

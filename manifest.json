@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "shawnmarck.frigate-cameras",
   "name": "Frigate Cameras",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "author": "Shawn Marck",
-  "description": "Frigate cameras: one icon in the bar, live view in a panel, optional popout float",
+  "description": "Frigate cameras: one icon in the bar, live view in a panel, optional popout float or bar-docked notch",
   "homepage": "https://github.com/shawnmarck/omarchy-frigate",
   "license": "MIT",
   "kinds": [
